@@ -1,3 +1,5 @@
+#![allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+
 use std::{
     collections::HashMap,
     sync::{
@@ -77,7 +79,7 @@ impl NotificationService {
         match self.items.lock() {
             Ok(items) => items.clone(),
             Err(error) => {
-                eprintln!("Could not read notification history: {error}");
+                tracing::warn!("Could not read notification history: {error}");
                 Vec::new()
             }
         }
@@ -102,7 +104,7 @@ impl NotificationService {
                         .send(NotificationCommand::Dismiss(transient_ids))
                         .is_err()
                 {
-                    eprintln!(
+                    tracing::warn!(
                         "Could not acknowledge notifications: notification service is stopped"
                     );
                     return;
@@ -116,7 +118,7 @@ impl NotificationService {
                     }
                 });
             }
-            Err(error) => eprintln!("Could not acknowledge notifications: {error}"),
+            Err(error) => tracing::warn!("Could not acknowledge notifications: {error}"),
         }
     }
 
@@ -130,12 +132,14 @@ impl NotificationService {
                         .send(NotificationCommand::Dismiss(vec![id]))
                         .is_err()
                 {
-                    eprintln!("Could not dismiss notification: notification service is stopped");
+                    tracing::warn!(
+                        "Could not dismiss notification: notification service is stopped"
+                    );
                     return;
                 }
                 items.retain(|item| item.id != id);
             }
-            Err(error) => eprintln!("Could not dismiss notification: {error}"),
+            Err(error) => tracing::warn!("Could not dismiss notification: {error}"),
         }
     }
 
@@ -152,12 +156,14 @@ impl NotificationService {
                     .send(NotificationCommand::Dismiss(active_ids))
                     .is_err()
                 {
-                    eprintln!("Could not dismiss notifications: notification service is stopped");
+                    tracing::warn!(
+                        "Could not dismiss notifications: notification service is stopped"
+                    );
                     return;
                 }
                 items.clear();
             }
-            Err(error) => eprintln!("Could not clear notification history: {error}"),
+            Err(error) => tracing::warn!("Could not clear notification history: {error}"),
         }
     }
 
@@ -167,7 +173,7 @@ impl NotificationService {
             .send(NotificationCommand::InvokeAction(id, key))
             .is_err()
         {
-            eprintln!("Could not invoke notification action: notification service is stopped");
+            tracing::warn!("Could not invoke notification action: notification service is stopped");
         }
     }
 
@@ -175,7 +181,7 @@ impl NotificationService {
         let connection = match Connection::session().await {
             Ok(connection) => connection,
             Err(error) => {
-                eprintln!("Could not connect to the session bus for notifications: {error}");
+                tracing::warn!("Could not connect to the session bus for notifications: {error}");
                 return;
             }
         };
@@ -189,13 +195,13 @@ impl NotificationService {
             .at(NOTIFICATIONS_PATH, server)
             .await
         {
-            eprintln!("Could not register the notification server: {error}");
+            tracing::warn!("Could not register the notification server: {error}");
             return;
         }
         let dbus = match DBusProxy::new(&connection).await {
             Ok(proxy) => proxy,
             Err(error) => {
-                eprintln!("Could not initialize the session bus proxy: {error}");
+                tracing::warn!("Could not initialize the session bus proxy: {error}");
                 return;
             }
         };
@@ -208,11 +214,11 @@ impl NotificationService {
         {
             Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {}
             Ok(reply) => {
-                eprintln!("Could not own the notification server bus name: {reply:?}");
+                tracing::warn!("Could not own the notification server bus name: {reply:?}");
                 return;
             }
             Err(error) => {
-                eprintln!("Could not claim the notification server bus name: {error}");
+                tracing::warn!("Could not claim the notification server bus name: {error}");
                 return;
             }
         }
@@ -222,12 +228,12 @@ impl NotificationService {
             tokio::select! {
                 _ = expiration.tick() => {
                     if let Err(error) = expire_notifications(&connection, &self.items).await {
-                        eprintln!("Could not expire notifications: {error}");
+                        tracing::warn!("Could not expire notifications: {error}");
                     }
                 }
                 Some(command) = commands.recv() => {
                     if let Err(error) = handle_command(&connection, &self.items, command).await {
-                        eprintln!("Notification action failed: {error}");
+                        tracing::warn!("Notification action failed: {error}");
                     }
                 }
                 else => return,
@@ -245,6 +251,7 @@ struct NotificationServer {
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 #[allow(clippy::too_many_arguments)]
 impl NotificationServer {
+    #[allow(clippy::needless_pass_by_value)]
     fn notify(
         &self,
         app_name: &str,
@@ -331,10 +338,12 @@ impl NotificationServer {
         Ok(())
     }
 
+    #[allow(clippy::unused_self)]
     fn get_capabilities(&self) -> Vec<String> {
         vec!["actions".into(), "body".into()]
     }
 
+    #[allow(clippy::unused_self)]
     fn get_server_information(&self) -> (String, String, String, String) {
         (
             "Aktyn Shell".into(),
@@ -424,7 +433,7 @@ async fn expire_notifications(
             expired
         }
         Err(error) => {
-            eprintln!("Could not check notification expiration: {error}");
+            tracing::warn!("Could not check notification expiration: {error}");
             return Ok(());
         }
     };

@@ -136,3 +136,7 @@ hl.layer_rule({ name = "rule_105", match = { namespace = "aktyn-shell-panel" }, 
 hl.layer_rule({ name = "rule_106", match = { namespace = "aktyn-shell-panel" }, no_anim = true })
 hl.layer_rule({ name = "rule_107", match = { namespace = "aktyn-shell-bar" }, blur = true })
 hl.layer_rule({ name = "rule_108", match = { namespace = "aktyn-shell-bar" }, no_anim = true })
+
+-- hyprglass
+hl.window_rule({ match = { class = "mpv" }, tag = "+hyprglass_disabled" })
+hl.window_rule({ match = { class = "brave-*" }, tag = "+hyprglass_disabled" })

@@ -1,3 +1,5 @@
+#![allow(clippy::cast_precision_loss)]
+
 use std::{
     collections::HashMap,
     fs,
@@ -183,7 +185,7 @@ pub(crate) fn launch_app(id: &str) -> bool {
     match Command::new("gtk-launch").arg(id).spawn() {
         Ok(_) => true,
         Err(error) => {
-            eprintln!("Could not launch {id}: {error}");
+            tracing::warn!("Could not launch {id}: {error}");
             false
         }
     }
@@ -195,13 +197,13 @@ pub(crate) fn read_recent_apps() -> Vec<String> {
         Ok(data) => match serde_json::from_slice::<Vec<String>>(&data) {
             Ok(apps) => apps,
             Err(error) => {
-                eprintln!("Could not parse app history {}: {error}", path.display());
+                tracing::warn!("Could not parse app history {}: {error}", path.display());
                 Vec::new()
             }
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(error) => {
-            eprintln!("Could not read app history {}: {error}", path.display());
+            tracing::warn!("Could not read app history {}: {error}", path.display());
             Vec::new()
         }
     }
@@ -216,7 +218,7 @@ pub(crate) fn record_recent_app(name: &str) -> Vec<String> {
     if let Some(parent) = path.parent()
         && let Err(error) = fs::create_dir_all(parent)
     {
-        eprintln!(
+        tracing::warn!(
             "Could not create app history directory {}: {error}",
             parent.display()
         );
@@ -225,10 +227,10 @@ pub(crate) fn record_recent_app(name: &str) -> Vec<String> {
     match serde_json::to_vec_pretty(&apps) {
         Ok(data) => {
             if let Err(error) = fs::write(&path, data) {
-                eprintln!("Could not save app history {}: {error}", path.display());
+                tracing::warn!("Could not save app history {}: {error}", path.display());
             }
         }
-        Err(error) => eprintln!("Could not serialize app history: {error}"),
+        Err(error) => tracing::warn!("Could not serialize app history: {error}"),
     }
     apps
 }

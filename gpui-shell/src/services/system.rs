@@ -34,7 +34,7 @@ pub(crate) fn read_audio_sinks() -> Vec<AudioSink> {
                 .to_string();
             let is_default = sink
                 .get("default")
-                .and_then(|v| v.as_bool())
+                .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
             if !name.is_empty() {
                 sinks.push(AudioSink {
@@ -68,10 +68,10 @@ pub(crate) fn toggle_night_light() {
                 .args(["--temperature", "4000"])
                 .spawn()
             {
-                eprintln!("Could not enable night light: {error}");
+                tracing::warn!("Could not enable night light: {error}");
             }
         }
-        Err(error) => eprintln!("Could not query night-light state: {error}"),
+        Err(error) => tracing::warn!("Could not query night-light state: {error}"),
     }
 }
 
@@ -82,16 +82,16 @@ pub(crate) fn toggle_bluetooth(enabled: bool) {
             .status();
         match rfkill {
             Ok(status) if status.success() => {}
-            Ok(status) => eprintln!("Could not update Bluetooth radio state: {status}"),
-            Err(error) => eprintln!("Could not update Bluetooth radio state: {error}"),
+            Ok(status) => tracing::warn!("Could not update Bluetooth radio state: {status}"),
+            Err(error) => tracing::warn!("Could not update Bluetooth radio state: {error}"),
         }
         match Command::new("bluetoothctl")
             .args(["power", if enabled { "on" } else { "off" }])
             .status()
         {
             Ok(status) if status.success() => {}
-            Ok(status) => eprintln!("Could not update Bluetooth power state: {status}"),
-            Err(error) => eprintln!("Could not update Bluetooth power state: {error}"),
+            Ok(status) => tracing::warn!("Could not update Bluetooth power state: {status}"),
+            Err(error) => tracing::warn!("Could not update Bluetooth power state: {error}"),
         }
     });
 }
@@ -101,7 +101,7 @@ pub(crate) fn suspend_system() {
         Ok(status) if status.success() => {}
         Ok(_) => run_detached("loginctl", &["suspend"]),
         Err(error) => {
-            eprintln!("Could not run systemctl suspend: {error}");
+            tracing::warn!("Could not run systemctl suspend: {error}");
             run_detached("loginctl", &["suspend"]);
         }
     });

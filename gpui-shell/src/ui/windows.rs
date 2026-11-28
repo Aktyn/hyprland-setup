@@ -1,6 +1,10 @@
+#![allow(clippy::cast_precision_loss)]
+
 use gpui::{
     App, Bounds, DisplayId, Entity, Size, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, layer_shell::*, point, px, size,
+    WindowOptions,
+    layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
+    point, px, size,
 };
 
 use crate::config::ConfigStore;
@@ -15,9 +19,7 @@ pub(crate) fn bar_window_options(
     let display = displays
         .iter()
         .find(|display| Some(display.id()) == display_id);
-    let width = display
-        .map(|display| display.bounds().size.width)
-        .unwrap_or(px(1920.));
+    let width = display.map_or(px(1920.), |display| display.bounds().size.width);
     let height = px(config.read(cx).value.bar.height as f32);
     WindowOptions {
         display_id,
@@ -37,6 +39,7 @@ pub(crate) fn bar_window_options(
             keyboard_interactivity: KeyboardInteractivity::None,
             ..Default::default()
         }),
+        // show: //TODO:
         ..Default::default()
     }
 }
@@ -53,10 +56,7 @@ pub(crate) fn panel_window_options(
         .find(|display| Some(display.id()) == display_id);
     let overview = panel_kind == PanelKind::Overview;
     let width = if overview { px(820.) } else { px(500.) };
-    let screen_size = display
-        .as_ref()
-        .map(|display| display.bounds().size)
-        .unwrap_or(size(px(1920.), px(1080.)));
+    let screen_size = display.map_or(size(px(1920.), px(1080.)), |display| display.bounds().size);
     let screen_width = f32::from(screen_size.width);
     let screen_height = f32::from(screen_size.height);
     let panel_width = f32::from(width);

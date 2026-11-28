@@ -1,13 +1,29 @@
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    clippy::unreadable_literal,
+    clippy::float_cmp
+)]
+
 use gpui::rgba;
 use image::GenericImageView;
+use material_colors::{
+    color::Rgb,
+    dynamic_color::Variant,
+    quantize::{Quantizer, QuantizerCelebi},
+    scheme::Scheme,
+    score::Score,
+    theme::ThemeBuilder,
+};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::RwLock,
 };
+use tracing::error;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Theme {
@@ -84,7 +100,7 @@ static CURRENT_THEME: RwLock<Theme> = RwLock::new(DEFAULT_THEME);
 pub(crate) fn theme() -> Theme {
     *CURRENT_THEME
         .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub(crate) fn set_theme(theme: Theme) {
@@ -295,35 +311,6 @@ pub(crate) fn cache_colors_paths() -> Vec<PathBuf> {
     paths
 }
 
-pub(crate) fn find_generator_script() -> Option<PathBuf> {
-    if let Some(script) = std::env::var_os("AKTYN_PALETTE_SCRIPT").map(PathBuf::from)
-        && script.is_file()
-    {
-        return Some(script);
-    }
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        let installed =
-            home.join(".local/share/aktyn-shell/scripts/generate-material-you-colors.py");
-        if installed.is_file() {
-            return Some(installed);
-        }
-    }
-    let candidates = [
-        "quickshell/scripts/generate-material-you-colors.py",
-        "../quickshell/scripts/generate-material-you-colors.py",
-        "../../quickshell/scripts/generate-material-you-colors.py",
-        "/usr/share/aktyn-shell/scripts/generate-material-you-colors.py",
-        "/usr/local/share/aktyn-shell/scripts/generate-material-you-colors.py",
-    ];
-    for candidate in candidates {
-        let path = PathBuf::from(candidate);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    None
-}
-
 pub(crate) fn load_cached_theme() -> Option<(Theme, Option<String>)> {
     for path in cache_colors_paths() {
         if let Ok(content) = fs::read_to_string(&path)
@@ -338,41 +325,101 @@ pub(crate) fn load_cached_theme() -> Option<(Theme, Option<String>)> {
     None
 }
 
-pub(crate) fn generate_and_load_theme(wallpaper_path: &str) -> Result<Theme, String> {
-    let script = find_generator_script()
-        .ok_or_else(|| "Could not locate generate-material-you-colors.py script".to_string())?;
+fn source_color_from_image(image_path: &str) -> Result<Rgb, String> {
+    let img = image::open(image_path).map_err(|e| format!("Failed to open image: {e}"))?;
+    let rgb = img.to_rgb8();
+    let (width, height) = rgb.dimensions();
+    // Matches the original script: every 4th pixel in x and y over the full-resolution image.
+    let mut pixels: Vec<Rgb> = Vec::new();
+    for y in (0..height).step_by(4) {
+        for x in (0..width).step_by(4) {
+            let p = rgb.get_pixel(x, y);
+            pixels.push(Rgb::new(p[0], p[1], p[2]));
+        }
+    }
+    if pixels.is_empty() {
+        return Err("Image has no pixels".to_string());
+    }
+    let result = QuantizerCelebi::quantize(&pixels, 1024);
+    let ranked = Score::score(&result.color_to_count, None, None, None);
+    ranked
+        .first()
+        .copied()
+        .ok_or_else(|| "Failed to score image colors".to_string())
+}
 
-    let cache_path = cache_colors_paths()
+fn scheme_color_entries(scheme: &Scheme) -> Vec<(&'static str, Rgb)> {
+    vec![
+        ("background", scheme.background),
+        ("surface", scheme.surface),
+        ("surfaceDim", scheme.surface_dim),
+        ("surfaceBright", scheme.surface_bright),
+        ("surfaceContainerLowest", scheme.surface_container_lowest),
+        ("surfaceContainerLow", scheme.surface_container_low),
+        ("surfaceContainer", scheme.surface_container),
+        ("surfaceContainerHigh", scheme.surface_container_high),
+        ("surfaceContainerHighest", scheme.surface_container_highest),
+        ("surfaceVariant", scheme.surface_variant),
+        ("outline", scheme.outline),
+        ("outlineVariant", scheme.outline_variant),
+        ("colorOnSurface", scheme.on_surface),
+        ("colorOnSurfaceVariant", scheme.on_surface_variant),
+        ("primary", scheme.primary),
+        ("colorOnPrimary", scheme.on_primary),
+        ("primaryContainer", scheme.primary_container),
+        ("colorOnPrimaryContainer", scheme.on_primary_container),
+        ("inversePrimary", scheme.inverse_primary),
+        ("secondary", scheme.secondary),
+        ("colorOnSecondary", scheme.on_secondary),
+        ("secondaryContainer", scheme.secondary_container),
+        ("colorOnSecondaryContainer", scheme.on_secondary_container),
+        ("tertiary", scheme.tertiary),
+        ("error", scheme.error),
+        ("errorContainer", scheme.error_container),
+    ]
+}
+
+pub(crate) fn material_colors_json(source: Rgb, wallpaper_path: &str) -> String {
+    let scheme = ThemeBuilder::with_source(source)
+        .variant(Variant::TonalSpot)
+        .build()
+        .schemes
+        .dark;
+    let colors: serde_json::Map<String, serde_json::Value> = scheme_color_entries(&scheme)
         .into_iter()
-        .next()
-        .unwrap_or_else(|| PathBuf::from("/tmp/aktyn-shell-colors.json"));
+        .map(|(key, c)| {
+            (
+                key.to_string(),
+                serde_json::Value::String(format!("#{:02x}{:02x}{:02x}", c.red, c.green, c.blue)),
+            )
+        })
+        .collect();
+    serde_json::json!({
+        "wallpaper": wallpaper_path,
+        "colors": colors,
+    })
+    .to_string()
+}
 
-    if let Some(parent) = cache_path.parent() {
-        let _ = fs::create_dir_all(parent);
+pub(crate) fn generate_and_load_theme(wallpaper_path: &str) -> Result<Theme, String> {
+    let source = source_color_from_image(wallpaper_path)?;
+    let json = material_colors_json(source, wallpaper_path);
+    let theme = parse_colors_json(&json)
+        .ok_or_else(|| "Failed to parse generated colors JSON".to_string())?;
+
+    if let Some(cache_path) = cache_colors_paths().into_iter().next() {
+        if let Some(parent) = cache_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Err(e) = fs::write(&cache_path, &json) {
+            error!(
+                "Warning: Could not write colors cache {}: {e}",
+                cache_path.display()
+            );
+        }
     }
 
-    let status = Command::new("python")
-        .arg(&script)
-        .arg(wallpaper_path)
-        .arg(&cache_path)
-        .status()
-        .map_err(|e| format!("Failed to execute python palette script: {e}"))?;
-
-    if !status.success() {
-        return Err(format!(
-            "Palette script exited with status {:?}",
-            status.code()
-        ));
-    }
-
-    let content = fs::read_to_string(&cache_path).map_err(|e| {
-        format!(
-            "Failed to read generated colors file {}: {e}",
-            cache_path.display()
-        )
-    })?;
-
-    parse_colors_json(&content).ok_or_else(|| "Failed to parse generated colors JSON".to_string())
+    Ok(theme)
 }
 
 fn extract_dominant_color(image_path: &str) -> Option<(u8, u8, u8)> {
@@ -386,17 +433,17 @@ fn extract_dominant_color(image_path: &str) -> Option<(u8, u8, u8)> {
     for y in (0..height).step_by(step as usize) {
         for x in (0..width).step_by(step as usize) {
             let pixel = img.get_pixel(x, y);
-            r_sum += pixel[0] as u64;
-            g_sum += pixel[1] as u64;
-            b_sum += pixel[2] as u64;
+            r_sum += u64::from(pixel[0]);
+            g_sum += u64::from(pixel[1]);
+            b_sum += u64::from(pixel[2]);
             count += 1;
         }
     }
     if count.checked_div(1).is_some() {
         Some((
-            (r_sum / count) as u8,
-            (g_sum / count) as u8,
-            (b_sum / count) as u8,
+            u8::try_from(r_sum / count).unwrap_or(0),
+            u8::try_from(g_sum / count).unwrap_or(0),
+            u8::try_from(b_sum / count).unwrap_or(0),
         ))
     } else {
         None
@@ -407,14 +454,15 @@ fn generate_fallback_theme(r: u8, g: u8, b: u8) -> Theme {
     let hsl = rgb_to_hsl(r, g, b);
     let primary_hue = hsl.0;
     let primary = hsl_to_rgb(primary_hue, 0.6, 0.5);
-    let on_primary =
-        if (primary.0 as f32) * 0.299 + (primary.1 as f32) * 0.587 + (primary.2 as f32) * 0.114
-            > 128.0
-        {
-            0x1a1a2e
-        } else {
-            0xe4e1e9
-        };
+    let on_primary = if f32::from(primary.0) * 0.299
+        + f32::from(primary.1) * 0.587
+        + f32::from(primary.2) * 0.114
+        > 128.0
+    {
+        0x1a1a2e
+    } else {
+        0xe4e1e9
+    };
     let surface = 0x1f1f25;
     let background = 0x131318;
     Theme {
@@ -444,18 +492,19 @@ fn generate_fallback_theme(r: u8, g: u8, b: u8) -> Theme {
     }
 }
 
+#[allow(clippy::many_single_char_names)]
 fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
-    let r = r as f32 / 255.0;
-    let g = g as f32 / 255.0;
-    let b = b as f32 / 255.0;
+    let r = f32::from(r) / 255.0;
+    let g = f32::from(g) / 255.0;
+    let b = f32::from(b) / 255.0;
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
     let delta = max - min;
     let mut h = 0.0;
     if delta != 0.0 {
-        if max == r {
+        if (max - r).abs() < f32::EPSILON {
             h = 60.0 * (((g - b) / delta) % 6.0);
-        } else if max == g {
+        } else if (max - g).abs() < f32::EPSILON {
             h = 60.0 * (((b - r) / delta) + 2.0);
         } else {
             h = 60.0 * (((r - g) / delta) + 4.0);
@@ -464,7 +513,7 @@ fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     if h < 0.0 {
         h += 360.0;
     }
-    let l = (max + min) / 2.0;
+    let l = f32::midpoint(max, min);
     let s = if delta == 0.0 {
         0.0
     } else {
@@ -473,6 +522,7 @@ fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     (h, s, l)
 }
 
+#[allow(clippy::many_single_char_names)]
 fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
     let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
     let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
@@ -498,7 +548,7 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
 }
 
 fn rgb_to_u32((r, g, b): (u8, u8, u8)) -> u32 {
-    ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
 }
 
 pub(crate) fn sync_theme_with_wallpaper(wallpaper_path: Option<&str>) {
@@ -525,7 +575,7 @@ pub(crate) fn sync_theme_with_wallpaper(wallpaper_path: Option<&str>) {
                 return;
             }
             Err(err) => {
-                eprintln!(
+                error!(
                     "Warning: Could not generate Material You colors for {wp}: {err}, using fallback"
                 );
                 if let Some((r, g, b)) = extract_dominant_color(wp) {
@@ -577,5 +627,15 @@ mod tests {
         assert_eq!(theme.primary, 0xcaca8f);
         assert_eq!(theme.on_primary, 0x414215);
         assert_eq!(theme.outline, 0x777666);
+    }
+
+    #[test]
+    fn test_material_colors_json_roundtrip() {
+        let json = material_colors_json(Rgb::new(0x42, 0x85, 0xf4), "/some/wall.jpg");
+        let theme = parse_colors_json(&json).expect("parse generated json");
+        assert_ne!(theme, DEFAULT_THEME);
+        let parsed: ColorsJson = serde_json::from_str(&json).expect("valid json");
+        assert_eq!(parsed.wallpaper.as_deref(), Some("/some/wall.jpg"));
+        assert!(parsed.colors.contains_key("colorOnSurface"));
     }
 }

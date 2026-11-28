@@ -16,6 +16,7 @@ pub(crate) struct ShellTrayMenu {
     service: TrayService,
 }
 
+#[allow(clippy::redundant_closure_for_method_calls)]
 impl ShellTrayMenu {
     pub(crate) fn new(
         parent: Entity<ShellBar>,

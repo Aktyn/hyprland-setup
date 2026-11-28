@@ -1,3 +1,5 @@
+#![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -13,12 +15,12 @@ use gpui::{
 
 use crate::{
     config::{ConfigStore, SettingField, config_path},
-    model::{ClipboardEntry, DesktopApp, MainTab, PanelKind},
+    model::{ClipboardEntry, DesktopApp, MainTab, PanelKind, Status},
     services::{
-        Notification, NotificationService, control_media_player, copy_clipboard_entry, dispatch,
-        fuzzy_score, launch_app, load_apps, notes_path, open_notes, read_clipboard_history,
-        read_media_players, read_recent_apps, read_shortcuts, read_status, record_recent_app,
-        run_detached, suspend_system, toggle_night_light,
+        AudioSink, MediaPlayer, Notification, NotificationService, control_media_player,
+        copy_clipboard_entry, dispatch, fuzzy_score, launch_app, load_apps, notes_path, open_notes,
+        read_clipboard_history, read_media_players, read_recent_apps, read_shortcuts, read_status,
+        record_recent_app, run_detached, suspend_system, toggle_night_light,
     },
     ui::ShellBar,
 };
@@ -32,6 +34,7 @@ use super::{
     calendar_grid, material_icon, surface_card,
 };
 use crate::services::read_audio_sinks;
+use tracing::error;
 
 #[derive(Clone, Copy, PartialEq)]
 enum SettingsCategory {
@@ -42,6 +45,7 @@ enum SettingsCategory {
     Battery,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct ShellPanel {
     kind: PanelKind,
     tab: MainTab,
@@ -179,8 +183,7 @@ impl ShellPanel {
         let elapsed = self.stopwatch_elapsed
             + self
                 .stopwatch_started
-                .map(|started| started.elapsed())
-                .unwrap_or_default();
+                .map_or_default(|started| started.elapsed());
         let seconds = elapsed.as_secs();
         format!(
             "{:02}:{:02}:{:02}",
@@ -226,8 +229,8 @@ impl ShellPanel {
         if self.timer_deadline.is_some() {
             return;
         }
-        self.timer_duration =
-            (self.timer_duration as i64 + minutes * 60).clamp(60, 99 * 3600) as u64;
+        self.timer_duration = (i64::try_from(self.timer_duration).unwrap_or(0) + minutes * 60)
+            .clamp(60, 99 * 3600) as u64;
         self.timer_remaining = self.timer_duration;
         self.timer_finished = false;
         self.timer_paused = false;
@@ -359,105 +362,140 @@ impl ShellPanel {
             && !self.search_query.is_empty()
             && !self.search_query.starts_with('!');
         let entity = cx.entity();
-        let config = self.config.clone();
-        let pinned_ids = self.config.read(cx).value.bar.pinned_apps.clone();
-        let apps = matches.into_iter().enumerate().map(|(index, app)| {
-            let id = app.id.clone();
-            let launch = cx.listener(move |panel, _, window, cx| {
-                panel.launch_application(&id, window, cx);
-            });
-            let app_id = app.id.clone();
-            let panel = entity.clone();
-            let config = config.clone();
-            let pinned = pinned_ids.contains(&app_id);
-            let selected = index == self.selected_app_index;
-            let detail = app
-                .comment
-                .clone()
-                .filter(|comment| !comment.trim().is_empty())
-                .unwrap_or_else(|| app.id.clone());
-            let icon = app
-                .icon
-                .clone()
-                .map(|path| img(path).size(px(28.)).into_any_element())
-                .unwrap_or_else(|| {
-                    material_icon(app_icon_name(&app.id), 24., muted()).into_any_element()
-                });
-            div()
-                .flex_1()
-                .h(px(60.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .rounded(px(10.))
-                .bg(rgb(if pinned {
-                    surface_high()
-                } else {
-                    surface() << 8
-                }))
-                .border_1()
-                .border_color(if selected {
-                    rgb(primary())
-                } else if pinned {
-                    rgb(outline())
-                } else {
-                    rgba(0)
-                })
-                .hover(|style| {
-                    style.bg(rgb(surface_high())).border_color(rgb(if selected {
-                        primary()
-                    } else {
-                        outline()
-                    }))
-                })
-                .when(selected, |el| el.bg(rgb(surface_high())))
-                .on_mouse_down(MouseButton::Left, launch)
-                .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                    config.update(cx, |store, cx| {
-                        let pinned = &mut store.value.bar.pinned_apps;
-                        if let Some(index) = pinned.iter().position(|id| id == &app_id) {
-                            pinned.remove(index);
-                        } else {
-                            pinned.push(app_id.clone());
-                        }
-                        store.save();
-                        cx.notify();
-                    });
-                    panel.update(cx, |_, cx| cx.notify());
-                })
-                .child(icon)
-                .child(
+        let app_cells = matches
+            .iter()
+            .enumerate()
+            .map(|(index, app)| self.app_cell(index, app, &entity, cx))
+            .collect::<Vec<_>>();
+        let app_rows = Self::pair_into_rows(app_cells);
+        let run_row = self.run_command_row(cx);
+        let app_grid = div()
+            .id("shell-app-grid")
+            .w_full()
+            .max_h(px(640.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(app_rows)
+            .when(no_results, |grid| {
+                grid.child(
                     div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(13.))
-                                .text_color(rgb(foreground()))
-                                .child(app.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(10.))
-                                .text_color(rgb(muted()))
-                                .child(detail),
-                        ),
+                        .w_full()
+                        .py(px(20.))
+                        .text_color(rgb(muted()))
+                        .text_size(px(13.))
+                        .child("No matching apps"),
                 )
-        });
-        let mut app_rows = Vec::new();
-        let mut apps = apps.into_iter();
-        while let Some(left) = apps.next() {
-            let right = apps.next().unwrap_or_else(|| div().flex_1().h(px(64.)));
-            app_rows.push(div().w_full().flex().gap(px(8.)).child(left).child(right));
+            });
+        let mut app_list = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(self.search_box());
+        if let Some(run_row) = run_row {
+            app_list = app_list.child(run_row);
         }
+        app_list.child(app_grid)
+    }
+
+    fn app_cell(
+        &self,
+        index: usize,
+        app: &DesktopApp,
+        entity: &gpui::Entity<Self>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let id = app.id.clone();
+        let launch = cx.listener(move |panel, _, window, cx| {
+            panel.launch_application(&id, window, cx);
+        });
+        let app_id = app.id.clone();
+        let panel = entity.clone();
+        let config = self.config.clone();
+        let pinned = self.config.read(cx).value.bar.pinned_apps.contains(&app_id);
+        let selected = index == self.selected_app_index;
+        let detail = app
+            .comment
+            .clone()
+            .filter(|comment| !comment.trim().is_empty())
+            .unwrap_or_else(|| app.id.clone());
+        let icon = app.icon.clone().map_or_else(
+            || material_icon(app_icon_name(&app.id), 24., muted()).into_any_element(),
+            |path| img(path).size(px(28.)).into_any_element(),
+        );
+        div()
+            .flex_1()
+            .h(px(60.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .rounded(px(10.))
+            .bg(rgb(if pinned {
+                surface_high()
+            } else {
+                surface() << 8
+            }))
+            .border_1()
+            .border_color(if selected {
+                rgb(primary())
+            } else if pinned {
+                rgb(outline())
+            } else {
+                rgba(0)
+            })
+            .hover(|style| {
+                style.bg(rgb(surface_high())).border_color(rgb(if selected {
+                    primary()
+                } else {
+                    outline()
+                }))
+            })
+            .when(selected, |el| el.bg(rgb(surface_high())))
+            .on_mouse_down(MouseButton::Left, launch)
+            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                config.update(cx, |store, cx| {
+                    let pinned = &mut store.value.bar.pinned_apps;
+                    if let Some(index) = pinned.iter().position(|id| id == &app_id) {
+                        pinned.remove(index);
+                    } else {
+                        pinned.push(app_id.clone());
+                    }
+                    store.save();
+                    cx.notify();
+                });
+                panel.update(cx, |_, cx| cx.notify());
+            })
+            .child(icon)
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(13.))
+                            .text_color(rgb(foreground()))
+                            .child(app.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(10.))
+                            .text_color(rgb(muted()))
+                            .child(detail),
+                    ),
+            )
+    }
+
+    fn run_command_row(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let run_command = self.search_query.starts_with('!') && self.search_query.len() > 1;
         let command = self.search_query.trim_start_matches('!').trim().to_owned();
-        let run_row = run_command.then(|| {
+        run_command.then(|| {
             let command_to_run = command.clone();
             let listener = cx.listener(move |panel, _, window, cx| {
                 run_detached("bash", &["-c", &command_to_run]);
@@ -495,13 +533,16 @@ impl ShellPanel {
                                 .child(command),
                         ),
                 )
-        });
+        })
+    }
+
+    fn search_box(&self) -> gpui::Div {
         let search_hint = if self.search_query.is_empty() {
             "Search or calculate. \"!\" to run commands".to_owned()
         } else {
             self.search_query.clone()
         };
-        let search = div()
+        div()
             .w_full()
             .h(px(44.))
             .px(px(14.))
@@ -524,31 +565,17 @@ impl ShellPanel {
                         foreground()
                     }))
                     .child(search_hint),
-            );
-        let app_grid = div()
-            .id("shell-app-grid")
-            .w_full()
-            .max_h(px(640.))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .children(app_rows)
-            .when(no_results, |grid| {
-                grid.child(
-                    div()
-                        .w_full()
-                        .py(px(20.))
-                        .text_color(rgb(muted()))
-                        .text_size(px(13.))
-                        .child("No matching apps"),
-                )
-            });
-        let mut app_list = div().w_full().flex().flex_col().gap(px(12.)).child(search);
-        if let Some(run_row) = run_row {
-            app_list = app_list.child(run_row);
+            )
+    }
+
+    fn pair_into_rows(cells: Vec<gpui::Div>) -> Vec<gpui::Div> {
+        let mut rows = Vec::new();
+        let mut cells = cells.into_iter();
+        while let Some(left) = cells.next() {
+            let right = cells.next().unwrap_or_else(|| div().flex_1().h(px(64.)));
+            rows.push(div().w_full().flex().gap(px(8.)).child(left).child(right));
         }
-        app_list.child(app_grid)
+        rows
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -611,40 +638,45 @@ impl ShellPanel {
 
     fn render_time_tools(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let now = Local::now();
-        let stopwatch = self.stopwatch_text();
-        let stopwatch_label = if self.stopwatch_running {
-            "Running"
-        } else {
-            "Paused"
-        };
+        let (timer_label, timer_detail) = self.timer_display();
+        let calendar_month = self.calendar_month;
+        let calendar = calendar_grid(calendar_month, now.date_naive());
+        let clock_panel = self.clock_panel(now, calendar, cx);
+        let stopwatch_row = self.stopwatch_row(cx);
+        let timer_row = self.timer_row(timer_label, timer_detail, cx);
+        let tools = surface_card(
+            "Timer and stopwatch",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(stopwatch_row)
+                .child(timer_row),
+        );
+
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(clock_panel)
+            .child(tools)
+    }
+
+    fn timer_display(&self) -> (String, gpui::SharedString) {
         let timer_seconds = self
             .timer_deadline
-            .map(|deadline| deadline.saturating_duration_since(Instant::now()).as_secs())
-            .unwrap_or(self.timer_remaining);
-        let timer_finished = self.timer_finished;
+            .map_or(self.timer_remaining, |deadline| {
+                deadline.saturating_duration_since(Instant::now()).as_secs()
+            });
         let timer_label: String = if self.timer_finished {
             "Timer finished".into()
         } else if self.timer_deadline.is_some() {
-            format!(
-                "{:02}:{:02}:{:02}",
-                timer_seconds / 3600,
-                timer_seconds / 60 % 60,
-                timer_seconds % 60
-            )
+            format_timer_label(timer_seconds)
         } else if self.timer_paused {
-            format!(
-                "{:02}:{:02}:{:02}",
-                self.timer_remaining / 3600,
-                self.timer_remaining / 60 % 60,
-                self.timer_remaining % 60
-            )
+            format_timer_label(self.timer_remaining)
         } else {
-            format!(
-                "{:02}:{:02}:{:02}",
-                self.timer_duration / 3600,
-                self.timer_duration / 60 % 60,
-                self.timer_duration % 60
-            )
+            format_timer_label(self.timer_duration)
         };
         let timer_detail: gpui::SharedString = if self.timer_finished {
             "Tap to reset".into()
@@ -655,7 +687,15 @@ impl ShellPanel {
         } else {
             "Choose a duration".into()
         };
+        (timer_label, timer_detail)
+    }
 
+    fn clock_panel(
+        &self,
+        now: chrono::DateTime<Local>,
+        calendar: gpui::Div,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let calendar_month = self.calendar_month;
         let previous_month = cx.listener(move |panel, _, _, cx| {
             if let Some(month) = panel.calendar_month.checked_sub_months(Months::new(1)) {
@@ -669,8 +709,7 @@ impl ShellPanel {
                 cx.notify();
             }
         });
-        let calendar = calendar_grid(calendar_month, now.date_naive());
-        let clock_panel = surface_card(
+        surface_card(
             now.format("%A, %d %B").to_string(),
             div()
                 .flex()
@@ -699,8 +738,17 @@ impl ShellPanel {
                         .child(bar_button("›", false).on_mouse_down(MouseButton::Left, next_month)),
                 )
                 .child(calendar),
-        );
-        let stopwatch_row = div()
+        )
+    }
+
+    fn stopwatch_row(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let stopwatch = self.stopwatch_text();
+        let stopwatch_label = if self.stopwatch_running {
+            "Running"
+        } else {
+            "Paused"
+        };
+        div()
             .w_full()
             .px(px(12.))
             .py(px(10.))
@@ -734,8 +782,17 @@ impl ShellPanel {
                         MouseButton::Left,
                         cx.listener(|panel, _, _, cx| panel.reset_stopwatch(cx)),
                     )),
-            );
-        let timer_row = div()
+            )
+    }
+
+    fn timer_row(
+        &self,
+        timer_label: String,
+        timer_detail: gpui::SharedString,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let timer_finished = self.timer_finished;
+        div()
             .w_full()
             .px(px(12.))
             .py(px(10.))
@@ -789,24 +846,7 @@ impl ShellPanel {
                         MouseButton::Left,
                         cx.listener(|panel, _, _, cx| panel.adjust_timer(1, cx)),
                     )),
-            );
-        let tools = surface_card(
-            "Timer and stopwatch",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(stopwatch_row)
-                .child(timer_row),
-        );
-
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(clock_panel)
-            .child(tools)
+            )
     }
 
     fn select_wallpaper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -830,7 +870,7 @@ impl ShellPanel {
                     if !path.is_empty() {
                         cx.update(|cx| {
                             config.update(cx, |store, cx| {
-                                store.value.wallpaper.path = path.clone();
+                                store.value.wallpaper.path.clone_from(&path);
                                 crate::ui::theme::sync_theme_with_wallpaper(Some(&path));
                                 store.save();
                                 cx.notify();
@@ -840,8 +880,8 @@ impl ShellPanel {
                     }
                 }
                 Ok(Ok(_)) => {}
-                Ok(Err(error)) => eprintln!("Could not open wallpaper picker: {error}"),
-                Err(error) => eprintln!("Wallpaper picker task failed: {error}"),
+                Ok(Err(error)) => error!("Could not open wallpaper picker: {error}"),
+                Err(error) => error!("Wallpaper picker task failed: {error}"),
             }
         })
         .detach();
@@ -849,132 +889,140 @@ impl ShellPanel {
     }
 
     fn render_options(&mut self, cx: &mut Context<Self>) -> gpui::Div {
-        let config = self.config.read(cx).value.clone();
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(self.options_quick_actions_card(cx))
+            .child(Self::options_system_card())
+    }
+
+    fn wallpaper_row(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let wallpaper_path = self.config.read(cx).value.wallpaper.path.clone();
         let select_wallpaper = cx.listener(|panel, _, window, cx| {
             panel.select_wallpaper(window, cx);
         });
+        div()
+            .w_full()
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(12.))
+            .bg(rgb(surface()))
+            .on_mouse_down(MouseButton::Left, select_wallpaper)
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(material_icon("wallpaper", 20., muted()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(foreground()))
+                            .child("Select wallpaper"),
+                    )
+                    .child(div().text_size(px(11.)).text_color(rgb(muted())).child({
+                        if wallpaper_path.is_empty() {
+                            "Choose a desktop background".to_string()
+                        } else {
+                            wallpaper_path
+                        }
+                    })),
+            )
+    }
+
+    fn options_quick_actions_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let hide_author_link = self.config.read(cx).value.general.hide_author_link;
         let mut quick_actions = div().flex().flex_col().gap(px(6.));
-        if !config.general.hide_author_link {
+        if !hide_author_link {
             quick_actions = quick_actions.child(action_row(
                 "More about the author",
                 "Open Aktyn on GitHub",
                 || run_detached("xdg-open", &["https://github.com/Aktyn"]),
             ));
         }
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(surface_card(
-                "Quick actions",
-                quick_actions
-                    .child(action_row(
-                        "Open config file",
-                        config_path().display().to_string(),
-                        || {
-                            run_detached("xdg-open", &[config_path().to_string_lossy().as_ref()]);
-                        },
-                    ))
-                    .child(action_row(
-                        "Open settings",
-                        "Appearance, bar, battery and more",
-                        || {
-                            run_detached("aktyn-shell", &["--settings"]);
-                        },
-                    ))
-                    .child(
-                        div()
-                            .w_full()
-                            .px(px(12.))
-                            .py(px(10.))
-                            .rounded(px(12.))
-                            .bg(rgb(surface()))
-                            .on_mouse_down(MouseButton::Left, select_wallpaper)
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(material_icon("wallpaper", 20., muted()))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(1.))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(rgb(foreground()))
-                                            .child("Select wallpaper"),
-                                    )
-                                    .child(
-                                        div().text_size(px(11.)).text_color(rgb(muted())).child({
-                                            let path = config.wallpaper.path.clone();
-                                            if path.is_empty() {
-                                                "Choose a desktop background".to_string()
-                                            } else {
-                                                path
-                                            }
-                                        }),
-                                    ),
-                            ),
-                    )
-                    .child(action_row(
-                        "Night light",
-                        "Toggle hyprsunset",
-                        toggle_night_light,
-                    ))
-                    .child(action_row("Bluetooth", "Manage nearby devices", || {
-                        run_detached("blueman-manager", &[]);
-                    }))
-                    .child(action_row(
-                        "Screenshot region",
-                        "Capture to clipboard",
-                        || {
-                            run_detached(
-                                "hyprshot",
-                                &[
-                                    "--freeze",
-                                    "--clipboard-only",
-                                    "--mode",
-                                    "region",
-                                    "--silent",
-                                ],
-                            );
-                        },
-                    ))
-                    .child(action_row("Pick a color", "Copy selected color", || {
-                        run_detached("hyprpicker", &["-a"]);
-                    })),
-            ))
-            .child(surface_card(
-                "System",
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(action_row(
-                        "Check for updates",
-                        "Open package update checker",
-                        || {
-                            run_detached("kitty", &["--hold", "fish", "-c", "checkupdates"]);
-                        },
-                    ))
-                    .child(action_row(
-                        "Clipboard history",
-                        "Search copied items",
-                        || {
-                            run_detached("aktyn-shell", &["--clipboard"]);
-                        },
-                    ))
-                    .child(action_row(
-                        "Notes",
-                        "Open your local notes file",
-                        open_notes,
-                    ))
-                    .child(action_row("Session", "Lock, log out, or power off", || {
-                        run_detached("aktyn-shell", &["--session"]);
-                    })),
-            ))
+        surface_card(
+            "Quick actions",
+            quick_actions
+                .child(action_row(
+                    "Open config file",
+                    config_path().display().to_string(),
+                    || {
+                        run_detached("xdg-open", &[config_path().to_string_lossy().as_ref()]);
+                    },
+                ))
+                .child(action_row(
+                    "Open settings",
+                    "Appearance, bar, battery and more",
+                    || {
+                        run_detached("aktyn-shell", &["--settings"]);
+                    },
+                ))
+                .child(self.wallpaper_row(cx))
+                .child(action_row(
+                    "Night light",
+                    "Toggle hyprsunset",
+                    toggle_night_light,
+                ))
+                .child(action_row("Bluetooth", "Manage nearby devices", || {
+                    run_detached("blueman-manager", &[]);
+                }))
+                .child(action_row(
+                    "Screenshot region",
+                    "Capture to clipboard",
+                    || {
+                        run_detached(
+                            "hyprshot",
+                            &[
+                                "--freeze",
+                                "--clipboard-only",
+                                "--mode",
+                                "region",
+                                "--silent",
+                            ],
+                        );
+                    },
+                ))
+                .child(action_row("Pick a color", "Copy selected color", || {
+                    run_detached("hyprpicker", &["-a"]);
+                })),
+        )
+    }
+
+    fn options_system_card() -> impl IntoElement {
+        surface_card(
+            "System",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(action_row(
+                    "Check for updates",
+                    "Open package update checker",
+                    || {
+                        run_detached("kitty", &["--hold", "fish", "-c", "checkupdates"]);
+                    },
+                ))
+                .child(action_row(
+                    "Clipboard history",
+                    "Search copied items",
+                    || {
+                        run_detached("aktyn-shell", &["--clipboard"]);
+                    },
+                ))
+                .child(action_row(
+                    "Notes",
+                    "Open your local notes file",
+                    open_notes,
+                ))
+                .child(action_row("Session", "Lock, log out, or power off", || {
+                    run_detached("aktyn-shell", &["--session"]);
+                })),
+        )
     }
 
     fn render_clipboard(&self) -> gpui::Div {
@@ -1022,7 +1070,7 @@ impl ShellPanel {
             .rounded(px(12.))
             .bg(rgb(surface()))
             .on_mouse_down(MouseButton::Left, |_, _, _| {
-                run_detached("cliphist", &["wipe", "*"])
+                run_detached("cliphist", &["wipe", "*"]);
             })
             .child(action_row_content(
                 "Clear history",
@@ -1108,69 +1156,101 @@ impl ShellPanel {
     }
 
     fn render_notifications(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let rows = self.notifications.iter().take(64).map(|notification| {
-            let icon_path = Path::new(&notification.icon);
-            let icon = (icon_path.is_file()).then(|| img(PathBuf::from(icon_path)).size(px(28.)));
-            let timestamp = chrono::DateTime::<Local>::from(notification.created_at)
-                .format("%H:%M")
-                .to_string();
-            let actions = notification
-                .actions
-                .iter()
-                .map(|(key, label)| {
-                    let service = self.notification_service.clone();
-                    let key = key.clone();
-                    let id = notification.id;
-                    bar_button(label.clone(), false)
-                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                            service.invoke_action(id, key.clone())
-                        })
-                })
-                .collect::<Vec<_>>();
+        let rows = self.notification_rows();
+        let (dismiss, acknowledge) = self.notification_controls(cx);
+        surface_card(
+            "Recent notifications",
             div()
-                .w_full()
-                .p(px(10.))
-                .rounded(px(12.))
-                .bg(rgb(if notification.unread {
-                    surface_high()
-                } else {
-                    surface()
-                }))
-                .border_1()
-                .border_color(rgb(if notification.urgency == 2 || notification.unread {
-                    primary()
-                } else {
-                    outline()
-                }))
                 .flex()
                 .flex_col()
-                .gap(px(5.))
-                .when_some(icon, |row, icon| row.child(icon))
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_size(px(11.))
-                        .text_color(rgb(muted()))
-                        .child(notification.app_name.clone())
-                        .child(timestamp),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(rgb(foreground()))
-                        .child(notification.summary.clone()),
-                )
-                .when(!notification.body.is_empty(), |row| {
-                    row.child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(muted()))
-                            .child(notification.body.clone()),
-                    )
+                .gap(px(6.))
+                .when(self.notifications.is_empty(), |rows| {
+                    rows.child(action_row(
+                        "No notifications",
+                        "You're all caught up",
+                        || {},
+                    ))
                 })
-                .when(notification.unread, |row| row.children(actions))
-        });
+                .when_some(acknowledge, gpui::ParentElement::child)
+                .child(dismiss)
+                .children(rows),
+        )
+    }
+
+    fn notification_rows(&self) -> Vec<gpui::Div> {
+        self.notifications
+            .iter()
+            .take(64)
+            .map(|notification| {
+                let icon_path = Path::new(&notification.icon);
+                let icon =
+                    (icon_path.is_file()).then(|| img(PathBuf::from(icon_path)).size(px(28.)));
+                let timestamp = chrono::DateTime::<Local>::from(notification.created_at)
+                    .format("%H:%M")
+                    .to_string();
+                let actions = notification
+                    .actions
+                    .iter()
+                    .map(|(key, label)| {
+                        let service = self.notification_service.clone();
+                        let key = key.clone();
+                        let id = notification.id;
+                        bar_button(label.clone(), false).on_mouse_down(
+                            MouseButton::Left,
+                            move |_, _, _| {
+                                service.invoke_action(id, key.clone());
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                div()
+                    .w_full()
+                    .p(px(10.))
+                    .rounded(px(12.))
+                    .bg(rgb(if notification.unread {
+                        surface_high()
+                    } else {
+                        surface()
+                    }))
+                    .border_1()
+                    .border_color(rgb(if notification.urgency == 2 || notification.unread {
+                        primary()
+                    } else {
+                        outline()
+                    }))
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .when_some(icon, gpui::ParentElement::child)
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_size(px(11.))
+                            .text_color(rgb(muted()))
+                            .child(notification.app_name.clone())
+                            .child(timestamp),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(foreground()))
+                            .child(notification.summary.clone()),
+                    )
+                    .when(!notification.body.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(muted()))
+                                .child(notification.body.clone()),
+                        )
+                    })
+                    .when(notification.unread, |row| row.children(actions))
+            })
+            .collect()
+    }
+
+    fn notification_controls(&self, cx: &mut Context<Self>) -> (gpui::Div, Option<gpui::Div>) {
         let unread = self
             .notifications
             .iter()
@@ -1205,25 +1285,10 @@ impl ShellPanel {
                     "Mark notifications as read",
                 ))
         });
-        surface_card(
-            "Recent notifications",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .when(self.notifications.is_empty(), |rows| {
-                    rows.child(action_row(
-                        "No notifications",
-                        "You're all caught up",
-                        || {},
-                    ))
-                })
-                .when_some(acknowledge, |rows, button| rows.child(button))
-                .child(dismiss)
-                .children(rows),
-        )
+        (dismiss, acknowledge)
     }
 
+    #[allow(clippy::unused_self)]
     fn render_notes(&self) -> gpui::Div {
         let note = notes_path();
         let excerpt = fs::read_to_string(&note)
@@ -1380,119 +1445,150 @@ impl ShellPanel {
     }
 
     fn render_settings(&mut self, cx: &mut Context<Self>) -> gpui::Div {
-        let config = self.config.read(cx).value.clone();
         let settings = match self.settings_category {
-            SettingsCategory::Appearance => div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(self.setting_toggle(
-                    cx,
-                    "Hide author link",
-                    "Hide the author link from the options panel.",
-                    SettingField::HideAuthorLink,
-                    config.general.hide_author_link,
-                ))
-                .child(self.setting_stepper(
-                    cx,
-                    "Panels transparency",
-                    "Transparency of the bar and shell panels.",
-                    SettingField::Transparency,
-                    format!("{:.0}%", config.general.panels_transparency * 100.),
-                )),
-            SettingsCategory::Bar => div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(self.setting_stepper(
-                    cx,
-                    "Bar height",
-                    "Height in pixels.",
-                    SettingField::BarHeight,
-                    format!("{} px", config.bar.height),
-                ))
-                .child(self.setting_stepper(
-                    cx,
-                    "Shadow opacity",
-                    "Opacity of the bar shadow.",
-                    SettingField::ShadowOpacity,
-                    format!("{:.0}%", config.bar.shadow_opacity * 100.),
-                ))
-                .child(self.setting_stepper(
-                    cx,
-                    "Tray icon desaturation",
-                    "Amount of desaturation applied to status icons.",
-                    SettingField::TrayDesaturation,
-                    format!("{:.0}%", config.bar.desaturate_tray_icons * 100.),
-                ))
-                .child(self.setting_stepper(
-                    cx,
-                    "Panel animation",
-                    "Panel slide duration in milliseconds.",
-                    SettingField::PanelAnimation,
-                    format!("{} ms", config.bar.panel_slide_duration),
-                )),
-            SettingsCategory::Workspaces => {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(self.setting_stepper(
-                        cx,
-                        "Number of workspaces",
-                        "How many workspaces are shown on the bar.",
-                        SettingField::WorkspaceCount,
-                        config.workspaces.count.to_string(),
-                    ))
-            }
-            SettingsCategory::Notifications => {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(self.setting_stepper(
-                        cx,
-                        "Default timeout",
-                        "Notification lifetime in milliseconds.",
-                        SettingField::NotificationTimeout,
-                        format!("{} ms", config.notifications.default_timeout),
-                    ))
-            }
-            SettingsCategory::Battery => div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(self.setting_stepper(
-                    cx,
-                    "Low battery threshold",
-                    "Show a warning at this battery level.",
-                    SettingField::BatteryLow,
-                    format!("{}%", config.battery.low),
-                ))
-                .child(self.setting_stepper(
-                    cx,
-                    "Critical battery threshold",
-                    "Show a critical warning at this level.",
-                    SettingField::BatteryCritical,
-                    format!("{}%", config.battery.critical),
-                ))
-                .child(self.setting_stepper(
-                    cx,
-                    "Automatic suspend threshold",
-                    "Suspend when unplugged and the battery reaches this level.",
-                    SettingField::BatterySuspend,
-                    format!("{}%", config.battery.suspend),
-                ))
-                .child(self.setting_toggle(
-                    cx,
-                    "Automatic suspend",
-                    format!("Suspend at {}% when unplugged.", config.battery.suspend),
-                    SettingField::AutomaticSuspend,
-                    config.battery.automatic_suspend,
-                )),
+            SettingsCategory::Appearance => self.appearance_settings(cx),
+            SettingsCategory::Bar => self.bar_settings(cx),
+            SettingsCategory::Workspaces => self.workspaces_settings(cx),
+            SettingsCategory::Notifications => self.notifications_settings(cx),
+            SettingsCategory::Battery => self.battery_settings(cx),
         };
+        let categories = self.settings_category_tabs(cx);
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().flex().flex_wrap().gap(px(6.)).children(categories))
+            .child(surface_card("Settings", settings))
+    }
+
+    fn appearance_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let config = self.config.read(cx).value.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(self.setting_toggle(
+                cx,
+                "Hide author link",
+                "Hide the author link from the options panel.",
+                SettingField::HideAuthorLink,
+                config.general.hide_author_link,
+            ))
+            .child(self.setting_stepper(
+                cx,
+                "Panels transparency",
+                "Transparency of the bar and shell panels.",
+                SettingField::Transparency,
+                format!("{:.0}%", config.general.panels_transparency * 100.),
+            ))
+    }
+
+    fn bar_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let config = self.config.read(cx).value.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(self.setting_stepper(
+                cx,
+                "Bar height",
+                "Height in pixels.",
+                SettingField::BarHeight,
+                format!("{} px", config.bar.height),
+            ))
+            .child(self.setting_stepper(
+                cx,
+                "Shadow opacity",
+                "Opacity of the bar shadow.",
+                SettingField::ShadowOpacity,
+                format!("{:.0}%", config.bar.shadow_opacity * 100.),
+            ))
+            .child(self.setting_stepper(
+                cx,
+                "Tray icon desaturation",
+                "Amount of desaturation applied to status icons.",
+                SettingField::TrayDesaturation,
+                format!("{:.0}%", config.bar.desaturate_tray_icons * 100.),
+            ))
+            .child(self.setting_stepper(
+                cx,
+                "Panel animation",
+                "Panel slide duration in milliseconds.",
+                SettingField::PanelAnimation,
+                format!("{} ms", config.bar.panel_slide_duration),
+            ))
+    }
+
+    fn workspaces_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let config = self.config.read(cx).value.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(self.setting_stepper(
+                cx,
+                "Number of workspaces",
+                "How many workspaces are shown on the bar.",
+                SettingField::WorkspaceCount,
+                config.workspaces.count.to_string(),
+            ))
+    }
+
+    fn notifications_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let config = self.config.read(cx).value.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(self.setting_stepper(
+                cx,
+                "Default timeout",
+                "Notification lifetime in milliseconds.",
+                SettingField::NotificationTimeout,
+                format!("{} ms", config.notifications.default_timeout),
+            ))
+    }
+
+    fn battery_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let config = self.config.read(cx).value.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(self.setting_stepper(
+                cx,
+                "Low battery threshold",
+                "Show a warning at this battery level.",
+                SettingField::BatteryLow,
+                format!("{}%", config.battery.low),
+            ))
+            .child(self.setting_stepper(
+                cx,
+                "Critical battery threshold",
+                "Show a critical warning at this level.",
+                SettingField::BatteryCritical,
+                format!("{}%", config.battery.critical),
+            ))
+            .child(self.setting_stepper(
+                cx,
+                "Automatic suspend threshold",
+                "Suspend when unplugged and the battery reaches this level.",
+                SettingField::BatterySuspend,
+                format!("{}%", config.battery.suspend),
+            ))
+            .child(self.setting_toggle(
+                cx,
+                "Automatic suspend",
+                format!("Suspend at {}% when unplugged.", config.battery.suspend),
+                SettingField::AutomaticSuspend,
+                config.battery.automatic_suspend,
+            ))
+    }
+
+    fn settings_category_tabs(&self, cx: &mut Context<Self>) -> Vec<gpui::Div> {
         let entity = cx.entity();
-        let categories = [
+        [
             ("Appearance", SettingsCategory::Appearance),
             ("Bar", SettingsCategory::Bar),
             ("Workspaces", SettingsCategory::Workspaces),
@@ -1525,248 +1621,239 @@ impl ShellPanel {
                         cx.notify();
                     });
                 })
-        });
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(div().flex().flex_wrap().gap(px(6.)).children(categories))
-            .child(surface_card("Settings", settings))
+        })
+        .collect()
     }
 
-    fn render_audio(&self) -> gpui::Div {
+    fn render_audio() -> gpui::Div {
         let status = read_status();
         let players = read_media_players();
         let sinks = read_audio_sinks();
-        let volume = status.volume.unwrap_or(0);
-        let is_muted = status.muted;
         let mut content = div().flex().flex_col().gap(px(10.));
-
-        content = content.child(
-            div()
-                .w_full()
-                .px(px(12.))
-                .py(px(12.))
-                .rounded(px(14.))
-                .bg(rgb(surface()))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(14.))
-                                .text_color(rgb(foreground()))
-                                .child("Output Device"),
-                        )
-                        .child(
-                            div().text_size(px(12.)).text_color(rgb(muted())).child(
-                                sinks
-                                    .first()
-                                    .map(|s| s.description.clone())
-                                    .unwrap_or_default(),
-                            ),
-                        ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(6.))
-                        .rounded(px(3.))
-                        .bg(rgb(outline()))
-                        .child(
-                            div()
-                                .h(px(6.))
-                                .rounded(px(3.))
-                                .bg(rgb(if is_muted { error() } else { primary() }))
-                                .w(px(f32::from(volume) * 100. / 150.)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(material_icon(
-                            if is_muted {
-                                "volume_off"
-                            } else if volume == 0 {
-                                "volume_mute"
-                            } else if volume < 50 {
-                                "volume_down"
-                            } else {
-                                "volume_up"
-                            },
-                            20.,
-                            if is_muted { error() } else { primary() },
-                        ))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(rgb(if is_muted { error() } else { primary() }))
-                                .child(if is_muted {
-                                    "Muted".to_string()
-                                } else {
-                                    format!("{}%", volume.clamp(0, 150))
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .child(bar_button("−5%", false).on_mouse_down(
-                                    MouseButton::Left,
-                                    |_, _, _| {
-                                        run_detached(
-                                            "wpctl",
-                                            &["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"],
-                                        );
-                                    },
-                                ))
-                                .child(
-                                    bar_button(if is_muted { "Unmute" } else { "Mute" }, is_muted)
-                                        .on_mouse_down(MouseButton::Left, |_, _, _| {
-                                            run_detached(
-                                                "wpctl",
-                                                &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"],
-                                            );
-                                        }),
-                                )
-                                .child(bar_button("+5%", false).on_mouse_down(
-                                    MouseButton::Left,
-                                    |_, _, _| {
-                                        run_detached(
-                                            "wpctl",
-                                            &[
-                                                "set-volume",
-                                                "-l",
-                                                "1.5",
-                                                "@DEFAULT_AUDIO_SINK@",
-                                                "5%+",
-                                            ],
-                                        );
-                                    },
-                                )),
-                        ),
-                ),
-        );
-
+        content = content.child(Self::volume_card(&status, &sinks));
         if sinks.len() > 1 {
-            let sink_rows = sinks.iter().map(|sink| {
-                let sink_name = sink.name.clone();
-                let is_default =
-                    sink.name == sinks.first().map(|s| s.name.clone()).unwrap_or_default();
-                action_row(
-                    sink.description.clone(),
-                    if is_default {
-                        "Default"
-                    } else {
-                        "Click to switch"
-                    },
-                    move || {
-                        run_detached("wpctl", &["set-default", &sink_name]);
-                    },
-                )
-            });
-            content = content.child(surface_card(
-                "Output Devices",
-                div().flex().flex_col().gap(px(6.)).children(sink_rows),
-            ));
+            content = content.child(Self::sink_list_card(&sinks));
         }
-
         if players.is_empty() {
-            content = content.child(surface_card(
-                "Media Players",
-                action_row(
-                    "No active media player",
-                    "Open an MPRIS-compatible player (Spotify, Firefox, etc.)",
-                    || {},
-                ),
-            ));
+            content = content.child(Self::no_player_card());
         } else {
-            for player in players {
-                let name_prev = player.name.clone();
-                let name_play = player.name.clone();
-                let name_next = player.name.clone();
-                let title = player.title.clone();
-
-                content = content.child(surface_card(
-                    "Now Playing",
-                    div()
-                        .w_full()
-                        .p(px(12.))
-                        .rounded(px(12.))
-                        .bg(rgb(surface()))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .child(
-                                    div()
-                                        .w(px(48.))
-                                        .h(px(48.))
-                                        .rounded(px(8.))
-                                        .bg(rgb(primary()))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(material_icon("music_note", 24., on_primary())),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .truncate()
-                                        .text_size(px(13.))
-                                        .text_color(rgb(foreground()))
-                                        .child(title),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .gap(px(8.))
-                                .child(
-                                    bar_button("⏮", false)
-                                        .text_size(px(16.))
-                                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                                            control_media_player(&name_prev, "previous")
-                                        }),
-                                )
-                                .child(
-                                    bar_button("⏯", true)
-                                        .text_size(px(20.))
-                                        .px(px(16.))
-                                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                                            control_media_player(&name_play, "play-pause")
-                                        }),
-                                )
-                                .child(
-                                    bar_button("⏭", false)
-                                        .text_size(px(16.))
-                                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                                            control_media_player(&name_next, "next")
-                                        }),
-                                ),
-                        ),
-                ));
+            for player in &players {
+                content = content.child(Self::now_playing_card(player));
             }
         }
         content
     }
 
+    fn volume_card(status: &Status, sinks: &[AudioSink]) -> gpui::Div {
+        let volume = status.volume.unwrap_or(0);
+        let is_muted = status.muted;
+        div()
+            .w_full()
+            .px(px(12.))
+            .py(px(12.))
+            .rounded(px(14.))
+            .bg(rgb(surface()))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(rgb(foreground()))
+                            .child("Output Device"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(muted()))
+                            .child(sinks.first().map_or_default(|s| s.description.clone())),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(6.))
+                    .rounded(px(3.))
+                    .bg(rgb(outline()))
+                    .child(
+                        div()
+                            .h(px(6.))
+                            .rounded(px(3.))
+                            .bg(rgb(if is_muted { error() } else { primary() }))
+                            .w(px(f32::from(volume) * 100. / 150.)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(material_icon(
+                        if is_muted {
+                            "volume_off"
+                        } else if volume == 0 {
+                            "volume_mute"
+                        } else if volume < 50 {
+                            "volume_down"
+                        } else {
+                            "volume_up"
+                        },
+                        20.,
+                        if is_muted { error() } else { primary() },
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(if is_muted { error() } else { primary() }))
+                            .child(if is_muted {
+                                "Muted".to_string()
+                            } else {
+                                format!("{}%", volume.clamp(0, 150))
+                            }),
+                    )
+                    .child(Self::volume_buttons(is_muted)),
+            )
+    }
+
+    fn volume_buttons(is_muted: bool) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                bar_button("−5%", false).on_mouse_down(MouseButton::Left, |_, _, _| {
+                    run_detached("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]);
+                }),
+            )
+            .child(
+                bar_button(if is_muted { "Unmute" } else { "Mute" }, is_muted).on_mouse_down(
+                    MouseButton::Left,
+                    |_, _, _| {
+                        run_detached("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
+                    },
+                ),
+            )
+            .child(
+                bar_button("+5%", false).on_mouse_down(MouseButton::Left, |_, _, _| {
+                    run_detached(
+                        "wpctl",
+                        &["set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", "5%+"],
+                    );
+                }),
+            )
+    }
+
+    fn sink_list_card(sinks: &[AudioSink]) -> impl IntoElement {
+        let sink_rows = sinks.iter().map(|sink| {
+            let sink_name = sink.name.clone();
+            let is_default = sink.name == sinks.first().map_or_default(|s| s.name.clone());
+            action_row(
+                sink.description.clone(),
+                if is_default {
+                    "Default"
+                } else {
+                    "Click to switch"
+                },
+                move || {
+                    run_detached("wpctl", &["set-default", &sink_name]);
+                },
+            )
+        });
+        surface_card(
+            "Output Devices",
+            div().flex().flex_col().gap(px(6.)).children(sink_rows),
+        )
+    }
+
+    fn no_player_card() -> impl IntoElement {
+        surface_card(
+            "Media Players",
+            action_row(
+                "No active media player",
+                "Open an MPRIS-compatible player (Spotify, Firefox, etc.)",
+                || {},
+            ),
+        )
+    }
+
+    fn now_playing_card(player: &MediaPlayer) -> impl IntoElement {
+        let name_prev = player.name.clone();
+        let name_play = player.name.clone();
+        let name_next = player.name.clone();
+        let title = player.title.clone();
+
+        surface_card(
+            "Now Playing",
+            div()
+                .w_full()
+                .p(px(12.))
+                .rounded(px(12.))
+                .bg(rgb(surface()))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .w(px(48.))
+                                .h(px(48.))
+                                .rounded(px(8.))
+                                .bg(rgb(primary()))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(material_icon("music_note", 24., on_primary())),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_size(px(13.))
+                                .text_color(rgb(foreground()))
+                                .child(title),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(8.))
+                        .child(bar_button("⏮", false).text_size(px(16.)).on_mouse_down(
+                            MouseButton::Left,
+                            move |_, _, _| {
+                                control_media_player(&name_prev, "previous");
+                            },
+                        ))
+                        .child(
+                            bar_button("⏯", true)
+                                .text_size(px(20.))
+                                .px(px(16.))
+                                .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                    control_media_player(&name_play, "play-pause");
+                                }),
+                        )
+                        .child(bar_button("⏭", false).text_size(px(16.)).on_mouse_down(
+                            MouseButton::Left,
+                            move |_, _, _| {
+                                control_media_player(&name_next, "next");
+                            },
+                        )),
+                ),
+        )
+    }
+
+    #[allow(clippy::unused_self)]
     fn render_session(&self) -> gpui::Div {
         surface_card(
             "Power and session",
@@ -1803,6 +1890,15 @@ impl ShellPanel {
     }
 }
 
+fn format_timer_label(total_seconds: u64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}",
+        total_seconds / 3600,
+        total_seconds / 60 % 60,
+        total_seconds % 60
+    )
+}
+
 impl Render for ShellPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.focused_once {
@@ -1819,7 +1915,7 @@ impl Render for ShellPanel {
             PanelKind::Notifications => self.render_notifications(cx),
             PanelKind::Notes => self.render_notes(),
             PanelKind::Settings => self.render_settings(cx),
-            PanelKind::Audio => self.render_audio(),
+            PanelKind::Audio => Self::render_audio(),
             PanelKind::Session => self.render_session(),
         };
         let titlebar = (self.kind != PanelKind::Overview).then(|| {
@@ -1860,7 +1956,7 @@ impl Render for ShellPanel {
             .rounded_br(px(22.))
             .text_color(rgb(foreground()))
             .track_focus(&self.focus_handle)
-            .when_some(titlebar, |panel, titlebar| panel.child(titlebar))
+            .when_some(titlebar, gpui::ParentElement::child)
             .child(
                 div()
                     .id("shell-panel-scroll")
@@ -1868,11 +1964,7 @@ impl Render for ShellPanel {
                     .overflow_y_scroll()
                     .child(content),
             );
-        gpui::InteractiveElement::on_key_down(
-            panel,
-            cx.listener(|this, event, window, cx| this.on_key_down(event, window, cx)),
-        )
-        .with_animation(
+        gpui::InteractiveElement::on_key_down(panel, cx.listener(Self::on_key_down)).with_animation(
             "aktyn-panel-enter",
             Animation::new(Duration::from_millis(config.bar.panel_slide_duration))
                 .with_easing(ease_out_quint()),

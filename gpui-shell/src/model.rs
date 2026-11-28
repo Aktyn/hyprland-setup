@@ -62,6 +62,7 @@ pub(crate) enum MainTab {
 }
 
 #[derive(Clone, Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Status {
     pub(crate) active_window_app_id: String,
     pub(crate) active_window: String,

@@ -1,3 +1,11 @@
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_lossless
+)]
+
 use std::{fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -170,13 +178,16 @@ impl ConfigStore {
             Ok(data) => match serde_json::from_slice::<ShellConfig>(&data) {
                 Ok(val) => val,
                 Err(error) => {
-                    eprintln!("Could not parse shell config {}: {error}", path.display());
+                    tracing::warn!("Could not parse shell config {}: {error}", path.display());
                     ShellConfig::default()
                 }
             },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => ShellConfig::default(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                tracing::info!("Shell config not found, using default");
+                ShellConfig::default()
+            }
             Err(error) => {
-                eprintln!("Could not read shell config {}: {error}", path.display());
+                tracing::warn!("Could not read shell config {}: {error}", path.display());
                 ShellConfig::default()
             }
         };
@@ -195,11 +206,11 @@ impl ConfigStore {
     pub(crate) fn save(&self) {
         let path = config_path();
         let Some(parent) = path.parent() else {
-            eprintln!("Shell config path has no parent: {}", path.display());
+            tracing::warn!("Shell config path has no parent: {}", path.display());
             return;
         };
         if let Err(error) = fs::create_dir_all(parent) {
-            eprintln!(
+            tracing::warn!(
                 "Could not create shell config directory {}: {error}",
                 parent.display()
             );
@@ -217,7 +228,7 @@ impl ConfigStore {
             .and_then(|data| fs::write(&temporary_path, data))
             .and_then(|()| fs::rename(&temporary_path, &path));
         if let Err(error) = result {
-            eprintln!("Could not save shell config {}: {error}", path.display());
+            tracing::warn!("Could not save shell config {}: {error}", path.display());
         }
     }
 
@@ -231,27 +242,27 @@ impl ConfigStore {
                     0.0,
                     1.0,
                     0.05,
-                )
+                );
             }
             SettingField::BarHeight => {
                 self.value.bar.height =
-                    clamp_integer(self.value.bar.height.into(), amount, 24, 72, 1) as u32
+                    clamp_integer(self.value.bar.height.into(), amount, 24, 72, 1) as u32;
             }
             SettingField::ShadowOpacity => {
                 self.value.bar.shadow_opacity =
-                    clamp_float(self.value.bar.shadow_opacity, amount, 0.0, 1.0, 0.05)
+                    clamp_float(self.value.bar.shadow_opacity, amount, 0.0, 1.0, 0.05);
             }
             SettingField::TrayDesaturation => {
                 self.value.bar.desaturate_tray_icons =
-                    clamp_float(self.value.bar.desaturate_tray_icons, amount, 0.0, 1.0, 0.05)
+                    clamp_float(self.value.bar.desaturate_tray_icons, amount, 0.0, 1.0, 0.05);
             }
             SettingField::PanelAnimation => {
                 self.value.bar.panel_slide_duration =
-                    clamp_integer(self.value.bar.panel_slide_duration, amount, 100, 1000, 50)
+                    clamp_integer(self.value.bar.panel_slide_duration, amount, 100, 1000, 50);
             }
             SettingField::WorkspaceCount => {
                 self.value.workspaces.count =
-                    clamp_integer(self.value.workspaces.count.into(), amount, 1, 10, 1) as u32
+                    clamp_integer(self.value.workspaces.count.into(), amount, 1, 10, 1) as u32;
             }
             SettingField::NotificationTimeout => {
                 self.value.notifications.default_timeout = clamp_integer(
@@ -260,19 +271,19 @@ impl ConfigStore {
                     1000,
                     20_000,
                     1000,
-                )
+                );
             }
             SettingField::BatteryLow => {
                 self.value.battery.low =
-                    clamp_integer(self.value.battery.low.into(), amount, 5, 50, 1) as u8
+                    clamp_integer(self.value.battery.low.into(), amount, 5, 50, 1) as u8;
             }
             SettingField::BatteryCritical => {
                 self.value.battery.critical =
-                    clamp_integer(self.value.battery.critical.into(), amount, 2, 20, 1) as u8
+                    clamp_integer(self.value.battery.critical.into(), amount, 2, 20, 1) as u8;
             }
             SettingField::BatterySuspend => {
                 self.value.battery.suspend =
-                    clamp_integer(self.value.battery.suspend.into(), amount, 1, 10, 1) as u8
+                    clamp_integer(self.value.battery.suspend.into(), amount, 1, 10, 1) as u8;
             }
         }
     }

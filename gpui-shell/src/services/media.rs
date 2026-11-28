@@ -12,7 +12,7 @@ pub(crate) fn read_media_players() -> Vec<MediaPlayer> {
         Ok(_) => return Vec::new(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         Err(error) => {
-            eprintln!("Could not list MPRIS players: {error}");
+            tracing::warn!("Could not list MPRIS players: {error}");
             return Vec::new();
         }
     };
@@ -42,7 +42,7 @@ pub(crate) fn read_media_players() -> Vec<MediaPlayer> {
                 }
                 Ok(_) => name.clone(),
                 Err(error) => {
-                    eprintln!("Could not read metadata for MPRIS player {name}: {error}");
+                    tracing::warn!("Could not read metadata for MPRIS player {name}: {error}");
                     name.clone()
                 }
             };
@@ -54,6 +54,6 @@ pub(crate) fn read_media_players() -> Vec<MediaPlayer> {
 pub(crate) fn control_media_player(player: &str, action: &str) {
     let args = ["--player", player, action];
     if let Err(error) = Command::new("playerctl").args(args).spawn() {
-        eprintln!("Could not run playerctl {action} for {player}: {error}");
+        tracing::warn!("Could not run playerctl {action} for {player}: {error}");
     }
 }

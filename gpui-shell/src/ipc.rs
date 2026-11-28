@@ -14,7 +14,7 @@ impl Drop for SocketGuard {
         if let Err(error) = fs::remove_file(&self.0)
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            eprintln!("Could not remove shell IPC socket: {error}");
+            tracing::warn!("Could not remove shell IPC socket: {error}");
         }
     }
 }
@@ -23,8 +23,7 @@ pub(crate) type Instance = (tokio::sync::mpsc::UnboundedReceiver<PanelKind>, Soc
 
 pub(crate) fn acquire_instance(request: Option<PanelKind>) -> Result<Option<Instance>, String> {
     let socket_path = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
+        .map_or_else(std::env::temp_dir, PathBuf::from)
         .join("aktyn-shell.sock");
 
     if let Ok(mut stream) = UnixStream::connect(&socket_path) {
@@ -51,13 +50,13 @@ pub(crate) fn acquire_instance(request: Option<PanelKind>) -> Result<Option<Inst
                 let mut stream = match connection {
                     Ok(stream) => stream,
                     Err(error) => {
-                        eprintln!("Shell IPC listener failed: {error}");
+                        tracing::warn!("Shell IPC listener failed: {error}");
                         continue;
                     }
                 };
                 let mut message = String::new();
                 if let Err(error) = stream.read_to_string(&mut message) {
-                    eprintln!("Could not read shell IPC request: {error}");
+                    tracing::warn!("Could not read shell IPC request: {error}");
                     continue;
                 }
                 if let Some(request) = PanelKind::from_key(message.trim()) {
@@ -65,7 +64,7 @@ pub(crate) fn acquire_instance(request: Option<PanelKind>) -> Result<Option<Inst
                         break;
                     }
                 } else {
-                    eprintln!("Ignoring invalid shell IPC request");
+                    tracing::warn!("Ignoring invalid shell IPC request");
                 }
             }
         })

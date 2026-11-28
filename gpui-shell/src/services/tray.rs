@@ -1,3 +1,5 @@
+#![allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -77,7 +79,7 @@ impl TrayService {
         match self.items.lock() {
             Ok(items) => items.clone(),
             Err(error) => {
-                eprintln!("Could not read system tray state: {error}");
+                tracing::warn!("Could not read system tray state: {error}");
                 Vec::new()
             }
         }
@@ -85,13 +87,13 @@ impl TrayService {
 
     pub(crate) fn activate(&self, name: String) {
         if self.commands.send(TrayCommand::Activate(name)).is_err() {
-            eprintln!("Could not send system tray activation: tray service is stopped");
+            tracing::warn!("Could not send system tray activation: tray service is stopped");
         }
     }
 
     pub(crate) fn context_menu(&self, name: String) {
         if self.commands.send(TrayCommand::ContextMenu(name)).is_err() {
-            eprintln!("Could not open system tray menu: tray service is stopped");
+            tracing::warn!("Could not open system tray menu: tray service is stopped");
         }
     }
 
@@ -105,7 +107,7 @@ impl TrayService {
             })
             .is_err()
         {
-            eprintln!("Could not activate system tray menu item: tray service is stopped");
+            tracing::warn!("Could not activate system tray menu item: tray service is stopped");
         }
     }
 
@@ -113,7 +115,7 @@ impl TrayService {
         let connection = match Connection::session().await {
             Ok(connection) => connection,
             Err(error) => {
-                eprintln!("Could not connect to the session bus for system tray: {error}");
+                tracing::warn!("Could not connect to the session bus for system tray: {error}");
                 return;
             }
         };
@@ -122,13 +124,13 @@ impl TrayService {
             items: watcher_items.clone(),
         };
         if let Err(error) = connection.object_server().at(WATCHER_PATH, watcher).await {
-            eprintln!("Could not register the system tray watcher: {error}");
+            tracing::warn!("Could not register the system tray watcher: {error}");
             return;
         }
         let dbus = match DBusProxy::new(&connection).await {
             Ok(proxy) => proxy,
             Err(error) => {
-                eprintln!("Could not initialize the session bus proxy: {error}");
+                tracing::warn!("Could not initialize the session bus proxy: {error}");
                 return;
             }
         };
@@ -138,11 +140,11 @@ impl TrayService {
         {
             Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {}
             Ok(reply) => {
-                eprintln!("Could not own the system tray watcher bus name: {reply:?}");
+                tracing::warn!("Could not own the system tray watcher bus name: {reply:?}");
                 return;
             }
             Err(error) => {
-                eprintln!("Could not claim the system tray watcher bus name: {error}");
+                tracing::warn!("Could not claim the system tray watcher bus name: {error}");
                 return;
             }
         }
@@ -151,14 +153,14 @@ impl TrayService {
                 if let Err(error) =
                     StatusNotifierWatcher::status_notifier_host_registered(&emitter).await
                 {
-                    eprintln!("Could not announce the system tray host: {error}");
+                    tracing::warn!("Could not announce the system tray host: {error}");
                 }
             }
-            Err(error) => eprintln!("Could not create system tray host signal: {error}"),
+            Err(error) => tracing::warn!("Could not create system tray host signal: {error}"),
         }
 
         if let Err(error) = discover_existing_items(&dbus, &watcher_items).await {
-            eprintln!("Could not discover existing system tray items: {error}");
+            tracing::warn!("Could not discover existing system tray items: {error}");
         }
 
         let mut refresh = tokio::time::interval(Duration::from_secs(2));
@@ -166,12 +168,12 @@ impl TrayService {
             tokio::select! {
                 _ = refresh.tick() => {
                     if let Err(error) = self.refresh_items(&connection, &watcher_items).await {
-                        eprintln!("Could not refresh system tray items: {error}");
+                        tracing::warn!("Could not refresh system tray items: {error}");
                     }
                 }
                 Some(command) = commands.recv() => {
                     if let Err(error) = execute_command(&connection, command).await {
-                        eprintln!("System tray action failed: {error}");
+                        tracing::warn!("System tray action failed: {error}");
                     }
                 }
                 else => return,
@@ -187,7 +189,7 @@ impl TrayService {
         let names = match watcher_items.lock() {
             Ok(names) => names.clone(),
             Err(error) => {
-                eprintln!("Could not read registered system tray items: {error}");
+                tracing::warn!("Could not read registered system tray items: {error}");
                 return Ok(());
             }
         };
@@ -199,7 +201,7 @@ impl TrayService {
                     active_names.push(name);
                     items.push(item);
                 }
-                Err(error) => eprintln!("Could not read system tray item {name}: {error}"),
+                Err(error) => tracing::warn!("Could not read system tray item {name}: {error}"),
             }
         }
         let removed_names = match watcher_items.lock() {
@@ -213,7 +215,7 @@ impl TrayService {
                 removed
             }
             Err(error) => {
-                eprintln!("Could not prune system tray items: {error}");
+                tracing::warn!("Could not prune system tray items: {error}");
                 Vec::new()
             }
         };
@@ -227,16 +229,16 @@ impl TrayService {
                             )
                             .await
                         {
-                            eprintln!("Could not signal tray item removal {name}: {error}");
+                            tracing::warn!("Could not signal tray item removal {name}: {error}");
                         }
                     }
                 }
-                Err(error) => eprintln!("Could not create tray removal signal: {error}"),
+                Err(error) => tracing::warn!("Could not create tray removal signal: {error}"),
             }
         }
         match self.items.lock() {
             Ok(mut current) => *current = items,
-            Err(error) => eprintln!("Could not update system tray state: {error}"),
+            Err(error) => tracing::warn!("Could not update system tray state: {error}"),
         }
         Ok(())
     }
@@ -255,8 +257,8 @@ impl StatusNotifierWatcher {
         #[zbus(header)] header: Header<'_>,
         #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
     ) {
-        let Some(sender) = header.sender().map(|sender| sender.to_string()) else {
-            eprintln!("StatusNotifierItem registration did not include a sender");
+        let Some(sender) = header.sender().map(ToString::to_string) else {
+            tracing::warn!("StatusNotifierItem registration did not include a sender");
             return;
         };
         let item_name = if service.starts_with('/') {
@@ -271,39 +273,42 @@ impl StatusNotifierWatcher {
             }
             Ok(_) => false,
             Err(error) => {
-                eprintln!("Could not register system tray item: {error}");
+                tracing::warn!("Could not register system tray item: {error}");
                 return;
             }
         };
         if registered
             && let Err(error) = Self::status_notifier_item_registered(&emitter, &item_name).await
         {
-            eprintln!("Could not signal system tray item registration: {error}");
+            tracing::warn!("Could not signal system tray item registration: {error}");
         }
     }
 
-    fn register_status_notifier_host(&self, _service: &str) {}
+    // #[allow(clippy::unused_self, clippy::used_underscore_binding)]
+    // fn register_status_notifier_host(&self, _service: &str) {}
 
     #[zbus(property)]
     fn registered_status_notifier_items(&self) -> Vec<String> {
         match self.items.lock() {
             Ok(items) => items.clone(),
             Err(error) => {
-                eprintln!("Could not list registered system tray items: {error}");
+                tracing::warn!("Could not list registered system tray items: {error}");
                 Vec::new()
             }
         }
     }
 
-    #[zbus(property)]
-    fn is_status_notifier_host_registered(&self) -> bool {
-        true
-    }
+    // #[zbus(property)]
+    // #[allow(clippy::unused_self)]
+    // fn is_status_notifier_host_registered(&self) -> bool {
+    //     true
+    // }
 
-    #[zbus(property)]
-    fn protocol_version(&self) -> i32 {
-        0
-    }
+    // #[zbus(property)]
+    // #[allow(clippy::unused_self)]
+    // fn protocol_version(&self) -> i32 {
+    //     0
+    // }
 
     #[zbus(signal)]
     async fn status_notifier_item_registered(
@@ -342,9 +347,9 @@ async fn discover_existing_items(
                             items.push(path_name);
                         }
                     }
-                    Err(error) => eprintln!("Could not track existing tray item: {error}"),
+                    Err(error) => tracing::warn!("Could not track existing tray item: {error}"),
                 },
-                Err(error) => eprintln!("Could not find owner for {name}: {error}"),
+                Err(error) => tracing::warn!("Could not find owner for {name}: {error}"),
             }
         }
     }
@@ -361,21 +366,21 @@ async fn item_info(connection: &Connection, name: &str) -> zbus::Result<TrayItem
     let title = match proxy.title().await {
         Ok(title) => title,
         Err(error) => {
-            eprintln!("Could not read the title for system tray item {name}: {error}");
+            tracing::warn!("Could not read the title for system tray item {name}: {error}");
             String::new()
         }
     };
     let id = match proxy.id().await {
         Ok(id) => id,
         Err(error) => {
-            eprintln!("Could not read the id for system tray item {name}: {error}");
+            tracing::warn!("Could not read the id for system tray item {name}: {error}");
             String::new()
         }
     };
     let pixmaps = match proxy.icon_pixmap().await {
         Ok(pixmaps) => pixmaps,
         Err(error) => {
-            eprintln!("Could not read the icon pixmap for system tray item {name}: {error}");
+            tracing::warn!("Could not read the icon pixmap for system tray item {name}: {error}");
             Vec::new()
         }
     };
@@ -406,7 +411,7 @@ async fn item_info(connection: &Connection, name: &str) -> zbus::Result<TrayItem
             Ok(icon_name) if !icon_name.is_empty() => Some(TrayIcon::Name(icon_name)),
             Ok(_) => None,
             Err(error) => {
-                eprintln!("Could not read the icon name for system tray item {name}: {error}");
+                tracing::warn!("Could not read the icon name for system tray item {name}: {error}");
                 None
             }
         }
@@ -414,7 +419,7 @@ async fn item_info(connection: &Connection, name: &str) -> zbus::Result<TrayItem
     let menu_path = match proxy.menu().await {
         Ok(path) => path.to_string(),
         Err(error) => {
-            eprintln!("Could not read the menu path for system tray item {name}: {error}");
+            tracing::warn!("Could not read the menu path for system tray item {name}: {error}");
             String::new()
         }
     };
@@ -422,7 +427,7 @@ async fn item_info(connection: &Connection, name: &str) -> zbus::Result<TrayItem
         match dbus_menu_layout(connection, destination, &menu_path).await {
             Ok(layout) => menu_entries(layout, 0),
             Err(error) => {
-                eprintln!("Could not read the menu for system tray item {name}: {error}");
+                tracing::warn!("Could not read the menu for system tray item {name}: {error}");
                 Vec::new()
             }
         }

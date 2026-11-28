@@ -1,4 +1,5 @@
 use gpui::{AppContext, Context, DisplayChanges, DisplayEvent, DisplayId, Entity, WindowHandle};
+use tracing::error;
 
 use crate::{
     config::ConfigStore,
@@ -51,10 +52,11 @@ impl ShellDisplayManager {
         }) {
             Ok(window) => window,
             Err(error) => {
-                eprintln!("Could not open wallpaper on display {display_id:?}: {error}");
+                tracing::error!("Could not open wallpaper on display {display_id:?}: {error}");
                 return;
             }
         };
+        // tracing::info!("Test: {}", display_id);
         let bar = cx.new(|cx| {
             ShellBar::new(
                 self.config.clone(),
@@ -76,11 +78,11 @@ impl ShellDisplayManager {
                 wallpaper_window,
             }),
             Err(error) => {
-                eprintln!("Could not open the shell bar on display {display_id:?}: {error}");
+                error!("Could not open the shell bar on display {display_id:?}: {error}");
                 if let Err(error) =
                     wallpaper_window.update(cx, |_, window, _| window.remove_window())
                 {
-                    eprintln!("Could not close the orphaned wallpaper window: {error}");
+                    error!("Could not close the orphaned wallpaper window: {error}");
                 }
             }
         }
@@ -119,7 +121,7 @@ impl ShellDisplayManager {
         for display in &self.displays {
             display.bar.update(cx, |bar, cx| {
                 bar.status = status.clone();
-                bar.tray_items = tray_items.clone();
+                bar.tray_items.clone_from(&tray_items);
                 bar.now = now;
                 cx.notify();
             });
@@ -139,13 +141,13 @@ impl ShellDisplayManager {
             .bar_window
             .update(cx, |_, window, _| window.remove_window())
         {
-            eprintln!("Could not close bar on display {display_id:?}: {error}");
+            error!("Could not close bar on display {display_id:?}: {error}");
         }
         if let Err(error) = display
             .wallpaper_window
             .update(cx, |_, window, _| window.remove_window())
         {
-            eprintln!("Could not close wallpaper on display {display_id:?}: {error}");
+            error!("Could not close wallpaper on display {display_id:?}: {error}");
         }
     }
 }

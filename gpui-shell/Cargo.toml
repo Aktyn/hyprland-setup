@@ -9,14 +9,51 @@ path = "src/main.rs"
 
 [dependencies]
 chrono = "0.4"
-gpui = { git = "https://github.com/zed-industries/zed", branch = "main", features = ["wayland"] }
-gpui_platform = { git = "https://github.com/zed-industries/zed", branch = "main", features = ["wayland"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+gpui = { git = "https://github.com/zed-industries/zed", branch = "main", features = [
+  "wayland",
+] }
+gpui_platform = { git = "https://github.com/zed-industries/zed", branch = "main", features = [
+  "wayland",
+] }
+image = { version = "0.25", default-features = false, features = [
+  "png",
+  "jpeg",
+  "webp",
+  "bmp",
+  "gif",
+  "tiff",
+] }
+material-colors = { version = "0.5.0", features = ["quantize"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = [
+  "macros",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
 zbus = "5.19"
 
-[dev-dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", branch = "main", features = ["test-support"] }
-gpui_platform = { git = "https://github.com/zed-industries/zed", branch = "main", features = ["test-support"] }
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 0
+lto = false
+strip = false
+
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+unused_self = "warn"
+must_use_candidate = "deny"
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+panic = "deny"
+unwrap_used = "deny"
+expect_used = "deny"

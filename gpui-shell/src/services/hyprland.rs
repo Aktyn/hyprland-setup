@@ -39,6 +39,6 @@ pub(crate) fn read_shortcuts() -> Vec<(String, String)> {
 
 pub(crate) fn dispatch(args: &[&str]) {
     if let Err(error) = Command::new("hyprctl").args(args).spawn() {
-        eprintln!("Could not run hyprctl: {error}");
+        tracing::warn!("Could not run hyprctl: {error}");
     }
 }

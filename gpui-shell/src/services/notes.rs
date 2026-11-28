@@ -2,8 +2,7 @@ use std::{fs, path::PathBuf, process::Command};
 
 pub(crate) fn notes_path() -> PathBuf {
     std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
+        .map_or_else(std::env::temp_dir, PathBuf::from)
         .join(".local/share/aktyn-shell/notes.txt")
 }
 
@@ -12,16 +11,16 @@ pub(crate) fn open_notes() {
     if let Some(parent) = path.parent()
         && let Err(error) = fs::create_dir_all(parent)
     {
-        eprintln!("Could not create notes directory: {error}");
+        tracing::warn!("Could not create notes directory: {error}");
         return;
     }
     if !path.exists()
         && let Err(error) = fs::write(&path, "")
     {
-        eprintln!("Could not create notes file: {error}");
+        tracing::warn!("Could not create notes file: {error}");
         return;
     }
     if let Err(error) = Command::new("xdg-open").arg(path).spawn() {
-        eprintln!("Could not open notes: {error}");
+        tracing::warn!("Could not open notes: {error}");
     }
 }

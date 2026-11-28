@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs,
     process::Command,
     sync::{Mutex, OnceLock},
@@ -19,109 +19,20 @@ struct SampleState {
 static SAMPLE_STATE: OnceLock<Mutex<SampleState>> = OnceLock::new();
 
 pub(crate) fn read_status() -> Status {
-    let active_window_info = Command::new("hyprctl")
-        .args(["activewindow", "-j"])
-        .output()
-        .ok()
-        .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok());
-    let active_window_app_id = active_window_info
-        .as_ref()
-        .and_then(|value| value["class"].as_str())
-        .filter(|value| !value.is_empty())
-        .unwrap_or("Desktop")
-        .to_owned();
-    let active_window_title = active_window_info
-        .as_ref()
-        .and_then(|value| value["title"].as_str())
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned);
-    let night_light_enabled = Command::new("hyprctl")
-        .args(["hyprsunset", "temperature"])
-        .output()
-        .ok()
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        .is_some_and(|temperature| {
-            !temperature.is_empty() && !temperature.starts_with("Couldn't") && temperature != "6500"
-        });
-    let workspace = Command::new("hyprctl")
-        .args(["activeworkspace", "-j"])
-        .output()
-        .ok()
-        .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok())
-        .and_then(|value| value["id"].as_i64())
-        .and_then(|id| i32::try_from(id).ok());
+    let (active_window_app_id, active_window_title) = read_active_window();
+    let night_light_enabled = read_night_light_enabled();
+    let workspace = read_active_workspace();
     let active_window =
         active_window_title.unwrap_or_else(|| format!("Workspace {}", workspace.unwrap_or(1)));
-    let occupied_workspaces = Command::new("hyprctl")
-        .args(["workspaces", "-j"])
-        .output()
-        .ok()
-        .and_then(|output| serde_json::from_slice::<Vec<serde_json::Value>>(&output.stdout).ok())
-        .map(|workspaces| {
-            workspaces
-                .iter()
-                .filter_map(|workspace| workspace["id"].as_i64())
-                .filter_map(|id| i32::try_from(id).ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    let workspace_app_classes = Command::new("hyprctl")
-        .args(["clients", "-j"])
-        .output()
-        .ok()
-        .and_then(|output| serde_json::from_slice::<Vec<serde_json::Value>>(&output.stdout).ok())
-        .map(|clients| parse_workspace_app_classes(&clients))
-        .unwrap_or_default();
+    let occupied_workspaces = read_occupied_workspaces();
+    let workspace_app_classes = read_workspace_app_classes();
     let (battery, battery_charging) = battery_status();
     let meminfo = fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let memory = memory_percent(&meminfo, "MemTotal:", "MemAvailable:");
     let swap = memory_percent(&meminfo, "SwapTotal:", "SwapFree:");
     let (cpu, download_bps, upload_bps) = sample_usage();
-    let audio_status = Command::new("wpctl")
-        .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
-        .output()
-        .ok()
-        .and_then(|output| {
-            let text = String::from_utf8_lossy(&output.stdout);
-            let volume = text
-                .split_whitespace()
-                .nth(1)?
-                .parse::<f32>()
-                .ok()
-                .map(|level| (level * 100.).round() as u8)?;
-            Some((volume, text.contains("[MUTED]")))
-        });
+    let audio_status = read_audio_status();
     let (volume, muted) = audio_status.unwrap_or((0, false));
-    let media = Command::new("playerctl")
-        .args(["metadata", "--format", "{{artist}} — {{title}}"])
-        .output()
-        .ok()
-        .and_then(|output| {
-            let title = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-            (!title.is_empty()).then_some(title)
-        });
-    let bluetooth_enabled = Command::new("bluetoothctl")
-        .args(["show"])
-        .output()
-        .ok()
-        .is_some_and(|output| String::from_utf8_lossy(&output.stdout).contains("Powered: yes"));
-    let bluetooth_connected = Command::new("bluetoothctl")
-        .args(["devices", "Connected"])
-        .output()
-        .ok()
-        .and_then(|output| {
-            String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .find_map(|line| {
-                    let mut fields = line.split_whitespace();
-                    (fields.next()? == "Device").then(|| {
-                        let _address = fields.next()?;
-                        let name = fields.collect::<Vec<_>>().join(" ");
-                        (!name.is_empty()).then_some(name)
-                    })?
-                })
-        })
-        .is_some();
 
     Status {
         active_window_app_id,
@@ -139,16 +50,126 @@ pub(crate) fn read_status() -> Status {
         upload_bps,
         volume: (audio_status.is_some()).then_some(volume),
         muted,
-        media,
-        bluetooth_enabled,
-        bluetooth_connected,
+        media: read_media(),
+        bluetooth_enabled: read_bluetooth_enabled(),
+        bluetooth_connected: read_bluetooth_connected(),
     }
 }
 
-fn parse_workspace_app_classes(
-    clients: &[serde_json::Value],
-) -> std::collections::HashMap<i32, Vec<String>> {
-    let mut workspaces = std::collections::HashMap::<i32, Vec<String>>::new();
+fn hyprctl_json<T: serde::de::DeserializeOwned>(args: &[&str]) -> Option<T> {
+    Command::new("hyprctl")
+        .args(args)
+        .output()
+        .ok()
+        .and_then(|output| serde_json::from_slice::<T>(&output.stdout).ok())
+}
+
+fn read_active_window() -> (String, Option<String>) {
+    let info = hyprctl_json::<serde_json::Value>(&["activewindow", "-j"]);
+    let app_id = info
+        .as_ref()
+        .and_then(|value| value["class"].as_str())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Desktop")
+        .to_owned();
+    let title = info
+        .as_ref()
+        .and_then(|value| value["title"].as_str())
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    (app_id, title)
+}
+
+fn read_night_light_enabled() -> bool {
+    Command::new("hyprctl")
+        .args(["hyprsunset", "temperature"])
+        .output()
+        .ok()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .is_some_and(|temperature| {
+            !temperature.is_empty() && !temperature.starts_with("Couldn't") && temperature != "6500"
+        })
+}
+
+fn read_active_workspace() -> Option<i32> {
+    hyprctl_json::<serde_json::Value>(&["activeworkspace", "-j"])
+        .and_then(|value| value["id"].as_i64())
+        .and_then(|id| i32::try_from(id).ok())
+}
+
+fn read_occupied_workspaces() -> Vec<i32> {
+    hyprctl_json::<Vec<serde_json::Value>>(&["workspaces", "-j"]).map_or_default(|workspaces| {
+        workspaces
+            .iter()
+            .filter_map(|workspace| workspace["id"].as_i64())
+            .filter_map(|id| i32::try_from(id).ok())
+            .collect()
+    })
+}
+
+fn read_workspace_app_classes() -> HashMap<i32, Vec<String>> {
+    hyprctl_json::<Vec<serde_json::Value>>(&["clients", "-j"])
+        .map_or_default(|clients| parse_workspace_app_classes(&clients))
+}
+
+fn read_audio_status() -> Option<(u8, bool)> {
+    Command::new("wpctl")
+        .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+        .output()
+        .ok()
+        .and_then(|output| {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let level = text.split_whitespace().nth(1)?.parse::<f32>().ok()?;
+            Some((volume_percent(level), text.contains("[MUTED]")))
+        })
+}
+
+/// Converts a volume level (1.0 == 100%) to a saturating percentage.
+fn volume_percent(level: f32) -> u8 {
+    let percent = (level * 100.).round().clamp(0., f32::from(u8::MAX));
+    format!("{percent}").parse::<u8>().unwrap_or(0)
+}
+
+fn read_media() -> Option<String> {
+    Command::new("playerctl")
+        .args(["metadata", "--format", "{{artist}} — {{title}}"])
+        .output()
+        .ok()
+        .and_then(|output| {
+            let title = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            (!title.is_empty()).then_some(title)
+        })
+}
+
+fn read_bluetooth_enabled() -> bool {
+    Command::new("bluetoothctl")
+        .args(["show"])
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("Powered: yes"))
+}
+
+fn read_bluetooth_connected() -> bool {
+    Command::new("bluetoothctl")
+        .args(["devices", "Connected"])
+        .output()
+        .ok()
+        .and_then(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .find_map(|line| {
+                    let mut fields = line.split_whitespace();
+                    (fields.next()? == "Device").then(|| {
+                        let _address = fields.next()?;
+                        let name = fields.collect::<Vec<_>>().join(" ");
+                        (!name.is_empty()).then_some(name)
+                    })?
+                })
+        })
+        .is_some()
+}
+
+fn parse_workspace_app_classes(clients: &[serde_json::Value]) -> HashMap<i32, Vec<String>> {
+    let mut workspaces = HashMap::<i32, Vec<String>>::new();
     for client in clients {
         if client["xwayland"].as_bool() == Some(true) {
             continue;
@@ -207,7 +228,10 @@ fn memory_percent(info: &str, total_key: &str, available_key: &str) -> Option<u8
     };
     let total = value(total_key)?;
     let available = value(available_key)?;
-    (total > 0).then_some((total.saturating_sub(available).saturating_mul(100) / total) as u8)
+    if total == 0 {
+        return None;
+    }
+    u8::try_from(total.saturating_sub(available).saturating_mul(100) / total).ok()
 }
 
 fn cpu_counters(stat: &str) -> Option<(u64, u64)> {
@@ -253,6 +277,44 @@ fn default_network_counters(route: &str, devices: &str) -> Option<(u64, u64)> {
     })
 }
 
+/// Converts a `u64` to `f64` with round-to-nearest, exactly like an `as` cast.
+///
+/// The high half is exactly representable, so only the final addition rounds.
+fn u64_to_f64(value: u64) -> f64 {
+    let high = u32::try_from(value >> 32).unwrap_or(u32::MAX);
+    let low = u32::try_from(value & u64::from(u32::MAX)).unwrap_or(u32::MAX);
+    f64::from(high) * 4_294_967_296. + f64::from(low)
+}
+
+/// Truncates a `f64` toward zero into a `u64`, saturating like an `as` cast
+/// (negative values and NaN become 0, too-large values become `u64::MAX`).
+fn f64_to_u64_saturating(value: f64) -> u64 {
+    if value.is_nan() {
+        return 0;
+    }
+    format!("{}", value.trunc())
+        .parse::<u64>()
+        .unwrap_or(if value > 0. { u64::MAX } else { 0 })
+}
+
+fn bytes_per_second(bytes: u64, elapsed_secs: f64) -> u64 {
+    f64_to_u64_saturating(u64_to_f64(bytes) / elapsed_secs)
+}
+
+fn weighted_average(samples: &VecDeque<u64>) -> Option<u64> {
+    if samples.is_empty() {
+        return None;
+    }
+    let (total, total_weight) =
+        samples
+            .iter()
+            .zip(1u128..)
+            .fold((0u128, 0u128), |(sum, total_weight), (value, weight)| {
+                (sum + u128::from(*value) * weight, total_weight + weight)
+            });
+    Some(u64::try_from(total / total_weight.max(1)).unwrap_or(u64::MAX))
+}
+
 fn sample_usage() -> (Option<u8>, Option<u64>, Option<u64>) {
     let cpu_now = fs::read_to_string("/proc/stat")
         .ok()
@@ -263,15 +325,17 @@ fn sample_usage() -> (Option<u8>, Option<u64>, Option<u64>) {
         .and_then(|(route, devices)| default_network_counters(&route, &devices));
     let state = SAMPLE_STATE.get_or_init(|| Mutex::new(SampleState::default()));
     let Ok(mut state) = state.lock() else {
-        eprintln!("System usage sampler lock is poisoned");
+        tracing::warn!("System usage sampler lock is poisoned");
         return (None, None, None);
     };
     let cpu = cpu_now.and_then(|(total, idle)| {
         let previous = state.cpu.replace((total, idle))?;
         let total_delta = total.saturating_sub(previous.0);
         let idle_delta = idle.saturating_sub(previous.1);
-        (total_delta > 0)
-            .then_some((total_delta.saturating_sub(idle_delta) * 100 / total_delta) as u8)
+        if total_delta == 0 {
+            return None;
+        }
+        u8::try_from(total_delta.saturating_sub(idle_delta) * 100 / total_delta).ok()
     });
     let now = Instant::now();
     let rates = network_now.and_then(|(received, sent)| {
@@ -280,8 +344,8 @@ fn sample_usage() -> (Option<u8>, Option<u64>, Option<u64>) {
         let elapsed = now.duration_since(previous_time).as_secs_f64();
         (elapsed > 0.).then(|| {
             (
-                (received.saturating_sub(previous_received) as f64 / elapsed) as u64,
-                (sent.saturating_sub(previous_sent) as f64 / elapsed) as u64,
+                bytes_per_second(received.saturating_sub(previous_received), elapsed),
+                bytes_per_second(sent.saturating_sub(previous_sent), elapsed),
             )
         })
     });
@@ -289,22 +353,10 @@ fn sample_usage() -> (Option<u8>, Option<u64>, Option<u64>) {
         push_sample(&mut state.download_history, download);
         push_sample(&mut state.upload_history, upload);
     }
-    let average = |samples: &VecDeque<u64>| {
-        (!samples.is_empty()).then(|| {
-            let (total, total_weight) = samples.iter().enumerate().fold(
-                (0u128, 0u128),
-                |(sum, total_weight), (index, value)| {
-                    let weight = index as u128 + 1;
-                    (sum + *value as u128 * weight, total_weight + weight)
-                },
-            );
-            (total / total_weight.max(1)) as u64
-        })
-    };
     (
         cpu,
-        average(&state.download_history),
-        average(&state.upload_history),
+        weighted_average(&state.download_history),
+        weighted_average(&state.upload_history),
     )
 }
 

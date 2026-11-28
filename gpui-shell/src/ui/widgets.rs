@@ -185,10 +185,10 @@ pub(crate) fn action_row_with_style(
         .bg(rgb(surface()))
         .rounded(px(12.))
         .border_1()
-        .border_color(if accent != primary() {
-            rgba((accent << 8) | 0x30)
-        } else {
+        .border_color(if accent == primary() {
             rgba(0)
+        } else {
+            rgba((accent << 8) | 0x30)
         })
         .on_mouse_down(MouseButton::Left, move |_, _, _| action())
         .child(
@@ -203,10 +203,10 @@ pub(crate) fn action_row_with_style(
                         .child(
                             div()
                                 .text_size(px(13.))
-                                .text_color(if accent != primary() {
-                                    rgb(accent)
-                                } else {
+                                .text_color(if accent == primary() {
                                     rgb(foreground())
+                                } else {
+                                    rgb(accent)
                                 })
                                 .child(label.clone()),
                         )
@@ -223,7 +223,7 @@ pub(crate) fn action_row_with_style(
 
 pub(crate) fn calendar_grid(month: NaiveDate, today: NaiveDate) -> gpui::Div {
     let first = month.with_day(1).unwrap_or(month);
-    let start = first.weekday().num_days_from_monday() as i64;
+    let start = i64::from(first.weekday().num_days_from_monday());
     let next_month = if month.month() == 12 {
         NaiveDate::from_ymd_opt(month.year() + 1, 1, 1)
     } else {
@@ -231,8 +231,7 @@ pub(crate) fn calendar_grid(month: NaiveDate, today: NaiveDate) -> gpui::Div {
     };
     let days = next_month
         .and_then(|date| date.pred_opt())
-        .map(|date| date.day())
-        .unwrap_or(30);
+        .map_or(30, |date| date.day());
     let mut rows = Vec::new();
     let mut cells = Vec::new();
     for _ in 0..start {

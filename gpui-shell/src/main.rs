@@ -7,5 +7,7 @@ mod ui;
 
 #[tokio::main]
 async fn main() {
-    app::run().await;
+    tracing_subscriber::fmt().init();
+    tracing::info!("Starting Aktyn Shell");
+    app::run();
 }

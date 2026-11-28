@@ -255,6 +255,7 @@ install_aur_package yt-dlp
 
 install_package hyprsunset
 install_package hypridle
+install_package hyprpm
 install_package hyprlock
 install_package hyprpicker
 install_package hyprshot
@@ -383,6 +384,10 @@ gsettings set org.gnome.desktop.interface cursor-theme 'Vimix-cursors'
 plasma-apply-desktoptheme breeze-dark 2>&1 || true
 plasma-apply-cursortheme Vimix-cursors 2>&1 || true
 
+# Install and enable hyprglass plugin
+hyprpm add https://github.com/hyprnux/hyprglass
+hyprpm enable hyprglass
+
 echo "Installing GPUI shell scripts and assets"
 mkdir -p "$HOME/.local/share/aktyn-shell/scripts"
 cp "$curr/quickshell/scripts/generate-material-you-colors.py" "$HOME/.local/share/aktyn-shell/scripts/"
@@ -391,6 +396,7 @@ chmod +x "$HOME/.local/share/aktyn-shell/scripts/generate-material-you-colors.py
 echo "Building and installing the GPUI shell"
 (cd "$curr/gpui-shell" && cargo install --path . --locked --force --root "$HOME/.local")
 
+#TODO: quickshell should not be needed anymore
 pkill -x qs >/dev/null 2>&1 || true
 pkill -x quickshell >/dev/null 2>&1 || true
 pkill -x aktyn-shell >/dev/null 2>&1 || true

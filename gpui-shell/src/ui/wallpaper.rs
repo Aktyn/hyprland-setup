@@ -1,9 +1,8 @@
-use std::path::PathBuf;
-
 use gpui::{
     App, Context, Entity, ObjectFit, Render, Window, WindowBackgroundAppearance, WindowOptions,
     img, prelude::*, px, rgb,
 };
+use std::path::PathBuf;
 
 use crate::config::ConfigStore;
 use crate::ui::theme::background;
@@ -27,14 +26,14 @@ impl Render for ShellWallpaper {
             .flex()
             .items_center()
             .justify_center();
-        if !path.is_empty() {
+        if path.is_empty() {
+            wallpaper = wallpaper.bg(rgb(background()));
+        } else {
             wallpaper = wallpaper.child(
                 img(PathBuf::from(path))
                     .size_full()
                     .object_fit(ObjectFit::Cover),
             );
-        } else {
-            wallpaper = wallpaper.bg(rgb(background()));
         }
         wallpaper
     }
@@ -48,9 +47,7 @@ pub(crate) fn wallpaper_window_options(
         .displays()
         .into_iter()
         .find(|display| Some(display.id()) == display_id);
-    let size = display
-        .map(|d| d.bounds().size)
-        .unwrap_or_else(|| gpui::size(px(1920.), px(1080.)));
+    let size = display.map_or_else(|| gpui::size(px(1920.), px(1080.)), |d| d.bounds().size);
     WindowOptions {
         display_id,
         titlebar: None,

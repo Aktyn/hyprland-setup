@@ -61,10 +61,12 @@ impl Render for ShellNotificationToast {
                     let service = self.service.clone();
                     let key = key.clone();
                     let id = notification.id;
-                    bar_button(label.clone(), false)
-                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                            service.invoke_action(id, key.clone())
-                        })
+                    bar_button(label.clone(), false).on_mouse_down(
+                        MouseButton::Left,
+                        move |_, _, _| {
+                            service.invoke_action(id, key.clone());
+                        },
+                    )
                 })
                 .collect::<Vec<_>>();
             div()
@@ -82,7 +84,7 @@ impl Render for ShellNotificationToast {
                 .flex()
                 .flex_col()
                 .gap(px(7.))
-                .when_some(icon, |row, icon| row.child(icon))
+                .when_some(icon, gpui::ParentElement::child)
                 .child(
                     div()
                         .flex()
