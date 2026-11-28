@@ -78,6 +78,7 @@ impl Render for ShellNotificationToast {
                 } else {
                     outline()
                 }))
+                .shadow_lg()
                 .flex()
                 .flex_col()
                 .gap(px(7.))
@@ -123,12 +124,12 @@ impl Render for ShellNotificationToast {
             .children(rows)
             .with_animation(
                 "aktyn-notification-toast-enter",
-                Animation::new(Duration::from_millis(250)).with_easing(ease_out_quint()),
+                Animation::new(Duration::from_millis(280)).with_easing(ease_out_quint()),
                 |element, phase| {
                     element
                         .opacity(phase)
                         .relative()
-                        .top(px(12. * (1. - phase)))
+                        .top(px(16. * (1. - phase)))
                 },
             )
     }

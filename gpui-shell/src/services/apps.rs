@@ -70,7 +70,7 @@ pub(crate) fn load_apps() -> Vec<DesktopApp> {
             });
         }
     }
-    apps.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+    apps.sort_by_key(|left| left.name.to_lowercase());
     apps.dedup_by(|left, right| left.id == right.id);
     apps
 }
@@ -81,10 +81,10 @@ pub(crate) fn find_app_icon(app_id: &str) -> Option<PathBuf> {
         return Some(path);
     }
     for app in load_apps() {
-        if app.id.eq_ignore_ascii_case(app_id) || app.id.eq_ignore_ascii_case(clean) {
-            if let Some(icon) = app.icon {
-                return Some(icon);
-            }
+        if (app.id.eq_ignore_ascii_case(app_id) || app.id.eq_ignore_ascii_case(clean))
+            && let Some(icon) = app.icon
+        {
+            return Some(icon);
         }
     }
     None

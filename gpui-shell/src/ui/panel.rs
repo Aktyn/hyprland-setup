@@ -24,12 +24,14 @@ use crate::{
 };
 
 use super::theme::{
-    foreground, muted, outline, primary, surface, surface_high, surface_with_opacity,
+    error, foreground, muted, on_primary, outline, primary, primary_container, surface,
+    surface_high, surface_with_opacity,
 };
 use super::{
-    action_row, action_row_content, app_icon_name, bar_button, calendar_grid, material_icon,
-    surface_card,
+    action_row, action_row_content, action_row_with_style, app_icon_name, bar_button,
+    calendar_grid, material_icon, surface_card,
 };
+use crate::services::read_audio_sinks;
 
 #[derive(Clone, Copy, PartialEq)]
 enum SettingsCategory {
@@ -116,6 +118,7 @@ impl ShellPanel {
                     .await;
                 cx.update(|cx| {
                     entity.update(cx, |panel, cx| {
+                        // Check if timer deadline has passed
                         if panel
                             .timer_deadline
                             .is_some_and(|deadline| Instant::now() >= deadline)
@@ -128,6 +131,10 @@ impl ShellPanel {
                                 "notify-send",
                                 &["Timer finished!", "--urgency", "critical", "--transient"],
                             );
+                        }
+                        // If timer is running, notify for UI update
+                        if panel.timer_deadline.is_some() && !panel.timer_paused {
+                            cx.notify();
                         }
                         panel.notifications = panel.notification_service.snapshot();
                         cx.notify();
@@ -290,44 +297,38 @@ impl ShellPanel {
     fn render_overview(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let entity = cx.entity();
         let tabs = [
-            ("APPS", "apps", MainTab::Apps),
-            ("TIME TOOLS", "acute", MainTab::TimeTools),
-            ("OPTIONS", "dashboard", MainTab::Options),
+            ("Apps", "apps", MainTab::Apps),
+            ("Time Tools", "acute", MainTab::TimeTools),
+            ("Options", "dashboard", MainTab::Options),
         ];
         let current_tab = self.tab;
         let tab_buttons = tabs.into_iter().map(|(label, icon, tab)| {
             let selected = current_tab == tab;
             let entity = entity.clone();
             div()
-                .px(px(12.))
-                .pt(px(6.))
+                .px(px(14.))
+                .py(px(7.))
                 .flex()
-                .flex_col()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(8.))
+                .rounded(px(10.))
+                .bg(rgb(if selected {
+                    surface_high()
+                } else {
+                    surface() << 8
+                }))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(surface_high())))
+                .child(material_icon(
+                    icon,
+                    17.,
+                    if selected { primary() } else { muted() },
+                ))
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(material_icon(
-                            icon,
-                            19.,
-                            if selected { primary() } else { muted() },
-                        ))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(rgb(if selected { primary() } else { muted() }))
-                                .child(label),
-                        ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(3.))
-                        .rounded(px(2.))
-                        .bg(rgba(if selected { (primary() << 8) | 0xff } else { 0 })),
+                        .text_size(px(13.))
+                        .text_color(rgb(if selected { foreground() } else { muted() }))
+                        .child(label),
                 )
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     entity.update(cx, |panel, cx| {
@@ -384,20 +385,33 @@ impl ShellPanel {
                 });
             div()
                 .flex_1()
-                .h(px(64.))
+                .h(px(60.))
                 .px(px(10.))
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .bg(rgb(if pinned { surface_high() } else { surface() }))
+                .gap(px(10.))
+                .rounded(px(10.))
+                .bg(rgb(if pinned {
+                    surface_high()
+                } else {
+                    surface() << 8
+                }))
                 .border_1()
-                .border_color(if selected || pinned {
-                    rgb(if selected { primary() } else { outline() })
+                .border_color(if selected {
+                    rgb(primary())
+                } else if pinned {
+                    rgb(outline())
                 } else {
                     rgba(0)
                 })
-                .rounded(px(8.))
-                .hover(|style| style.border_color(rgb(primary())))
+                .hover(|style| {
+                    style.bg(rgb(surface_high())).border_color(rgb(if selected {
+                        primary()
+                    } else {
+                        outline()
+                    }))
+                })
+                .when(selected, |el| el.bg(rgb(surface_high())))
                 .on_mouse_down(MouseButton::Left, launch)
                 .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                     config.update(cx, |store, cx| {
@@ -451,12 +465,36 @@ impl ShellPanel {
             });
             div()
                 .w_full()
-                .px(px(12.))
+                .px(px(14.))
                 .py(px(10.))
                 .rounded(px(12.))
-                .bg(rgb(surface_high()))
+                .bg(rgb(primary()))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(on_primary())))
                 .on_mouse_down(MouseButton::Left, listener)
-                .child(action_row_content("Run command", command.clone()))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(material_icon("terminal", 18., on_primary()))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(on_primary()))
+                                .child("Run command"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(primary_container()))
+                                .child(command),
+                        ),
+                )
         });
         let search_hint = if self.search_query.is_empty() {
             "Search or calculate. \"!\" to run commands".to_owned()
@@ -465,16 +503,16 @@ impl ShellPanel {
         };
         let search = div()
             .w_full()
-            .h(px(48.))
-            .px(px(12.))
+            .h(px(44.))
+            .px(px(14.))
             .flex()
             .items_center()
             .gap(px(10.))
-            .bg(rgb(surface_high()))
+            .bg(rgb(surface()))
             .border_1()
             .border_color(rgb(outline()))
-            .rounded(px(8.))
-            .child(material_icon("search", 20., muted()))
+            .rounded(px(10.))
+            .child(material_icon("search", 18., muted()))
             .child(
                 div()
                     .flex_1()
@@ -583,22 +621,39 @@ impl ShellPanel {
             .timer_deadline
             .map(|deadline| deadline.saturating_duration_since(Instant::now()).as_secs())
             .unwrap_or(self.timer_remaining);
-        let timer_label = if self.timer_finished {
+        let timer_finished = self.timer_finished;
+        let timer_label: String = if self.timer_finished {
             "Timer finished".into()
-        } else {
+        } else if self.timer_deadline.is_some() {
             format!(
                 "{:02}:{:02}:{:02}",
                 timer_seconds / 3600,
                 timer_seconds / 60 % 60,
                 timer_seconds % 60
             )
-        };
-        let timer_detail = if self.timer_deadline.is_some() {
-            "Countdown running"
         } else if self.timer_paused {
-            "Countdown paused"
+            format!(
+                "{:02}:{:02}:{:02}",
+                self.timer_remaining / 3600,
+                self.timer_remaining / 60 % 60,
+                self.timer_remaining % 60
+            )
         } else {
-            "Choose a duration"
+            format!(
+                "{:02}:{:02}:{:02}",
+                self.timer_duration / 3600,
+                self.timer_duration / 60 % 60,
+                self.timer_duration % 60
+            )
+        };
+        let timer_detail: gpui::SharedString = if self.timer_finished {
+            "Tap to reset".into()
+        } else if self.timer_deadline.is_some() {
+            "Countdown running".into()
+        } else if self.timer_paused {
+            "Countdown paused".into()
+        } else {
+            "Choose a duration".into()
         };
 
         let calendar_month = self.calendar_month;
@@ -681,23 +736,30 @@ impl ShellPanel {
                     )),
             );
         let timer_row = div()
+            .w_full()
+            .px(px(12.))
+            .py(px(10.))
             .flex()
-            .flex_col()
-            .gap(px(8.))
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .rounded(px(12.))
+            .bg(rgb(surface()))
             .child(action_row_content(timer_label, timer_detail))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .gap(px(8.))
+                    .gap(px(6.))
                     .child(bar_button("−1m", false).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|panel, _, _, cx| panel.adjust_timer(-1, cx)),
                     ))
                     .child(
                         bar_button(
-                            if self.timer_deadline.is_some() {
+                            if timer_finished {
+                                "Reset"
+                            } else if self.timer_deadline.is_some() {
                                 "Pause"
                             } else if self.timer_paused {
                                 "Resume"
@@ -708,8 +770,10 @@ impl ShellPanel {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|panel, _, _, cx| {
-                                if panel.timer_deadline.is_some() || panel.timer_paused {
+                            cx.listener(move |panel, _, _, cx| {
+                                if timer_finished {
+                                    panel.reset_timer(cx);
+                                } else if panel.timer_deadline.is_some() || panel.timer_paused {
                                     panel.toggle_timer_pause(cx);
                                 } else {
                                     panel.start_timer(cx);
@@ -827,14 +891,32 @@ impl ShellPanel {
                             .rounded(px(12.))
                             .bg(rgb(surface()))
                             .on_mouse_down(MouseButton::Left, select_wallpaper)
-                            .child(action_row_content(
-                                "Select wallpaper",
-                                if config.wallpaper.path.is_empty() {
-                                    "No wallpaper selected"
-                                } else {
-                                    &config.wallpaper.path
-                                },
-                            )),
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(material_icon("wallpaper", 20., muted()))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(rgb(foreground()))
+                                            .child("Select wallpaper"),
+                                    )
+                                    .child(
+                                        div().text_size(px(11.)).text_color(rgb(muted())).child({
+                                            let path = config.wallpaper.path.clone();
+                                            if path.is_empty() {
+                                                "Choose a desktop background".to_string()
+                                            } else {
+                                                path
+                                            }
+                                        }),
+                                    ),
+                            ),
                     )
                     .child(action_row(
                         "Night light",
@@ -898,15 +980,69 @@ impl ShellPanel {
     fn render_clipboard(&self) -> gpui::Div {
         let rows = self.clipboard.iter().take(30).map(|entry| {
             let id = entry.id.clone();
-            action_row(
-                entry.text.chars().take(72).collect::<String>(),
-                "Copy to clipboard",
-                move || copy_clipboard_entry(&id),
-            )
+            let text = entry.text.trim().to_string();
+            let first_line = text.lines().next().unwrap_or("").to_string();
+            let display_text = if text.lines().count() > 1 || first_line.chars().count() > 60 {
+                format!("{}...", first_line.chars().take(60).collect::<String>())
+            } else {
+                first_line
+            };
+            div()
+                .w_full()
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(12.))
+                .bg(rgb(surface()))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, _, _| copy_clipboard_entry(&id))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(px(13.))
+                        .text_color(rgb(foreground()))
+                        .child(display_text),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(muted()))
+                        .child("Click to copy"),
+                )
         });
+        let clear = div()
+            .w_full()
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(12.))
+            .bg(rgb(surface()))
+            .on_mouse_down(MouseButton::Left, |_, _, _| {
+                run_detached("cliphist", &["wipe", "*"])
+            })
+            .child(action_row_content(
+                "Clear history",
+                "Delete all clipboard entries",
+            ));
         surface_card(
-            "Recent items",
-            div().flex().flex_col().gap(px(6.)).children(rows),
+            "Clipboard history",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .when(self.clipboard.is_empty(), |rows| {
+                    rows.child(action_row(
+                        "No history",
+                        "Copied items will appear here",
+                        || {},
+                    ))
+                })
+                .when(!self.clipboard.is_empty(), |rows| rows.child(clear))
+                .children(rows),
         )
     }
 
@@ -920,7 +1056,49 @@ impl ShellPanel {
         } else {
             self.shortcuts
                 .iter()
-                .map(|(key, description)| action_row(key.clone(), description.clone(), || {}))
+                .map(|(key, description)| {
+                    div()
+                        .w_full()
+                        .px(px(12.))
+                        .py(px(10.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .bg(rgb(surface()))
+                        .rounded(px(12.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(foreground()))
+                                        .child(description.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(muted()))
+                                        .child("Keyboard shortcut"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .px(px(8.))
+                                .py(px(3.))
+                                .rounded(px(6.))
+                                .bg(rgb(surface_high()))
+                                .border_1()
+                                .border_color(rgb(outline()))
+                                .text_size(px(11.))
+                                .font_family("Rubik Mono One")
+                                .text_color(rgb(primary()))
+                                .child(key.clone()),
+                        )
+                })
                 .collect()
         };
         surface_card(
@@ -959,7 +1137,7 @@ impl ShellPanel {
                     surface()
                 }))
                 .border_1()
-                .border_color(rgb(if notification.urgency == 2 {
+                .border_color(rgb(if notification.urgency == 2 || notification.unread {
                     primary()
                 } else {
                     outline()
@@ -1325,79 +1503,268 @@ impl ShellPanel {
         .map(|(label, category)| {
             let selected = self.settings_category == category;
             let entity = entity.clone();
-            bar_button(label, selected).on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                entity.update(cx, |panel, cx| {
-                    panel.settings_category = category;
-                    cx.notify();
-                });
-            })
+            div()
+                .px(px(12.))
+                .py(px(6.))
+                .flex()
+                .items_center()
+                .rounded(px(8.))
+                .bg(rgb(if selected {
+                    surface_high()
+                } else {
+                    surface() << 8
+                }))
+                .text_size(px(12.))
+                .text_color(rgb(if selected { primary() } else { muted() }))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(surface_high())))
+                .child(label)
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    entity.update(cx, |panel, cx| {
+                        panel.settings_category = category;
+                        cx.notify();
+                    });
+                })
         });
         div()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .child(div().flex().gap(px(6.)).children(categories))
+            .gap(px(8.))
+            .child(div().flex().flex_wrap().gap(px(6.)).children(categories))
             .child(surface_card("Settings", settings))
     }
 
     fn render_audio(&self) -> gpui::Div {
         let status = read_status();
         let players = read_media_players();
-        let volume = status
-            .volume
-            .map(|value| format!("Current volume: {value}%"))
-            .unwrap_or_else(|| "Audio service unavailable".into());
-        let mut content = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(action_row("Volume", &volume, || {}))
-            .child(action_row("Volume down", "Decrease by 5%", || {
-                run_detached("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]);
-            }))
-            .child(action_row("Volume up", "Increase by 5%", || {
-                run_detached(
-                    "wpctl",
-                    &["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"],
-                );
-            }))
-            .child(action_row("Mute output", "Toggle default sink", || {
-                run_detached("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
-            }))
-            .child(action_row(
-                "Mute microphone",
-                "Toggle default source",
-                || {
-                    run_detached("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]);
-                },
+        let sinks = read_audio_sinks();
+        let volume = status.volume.unwrap_or(0);
+        let is_muted = status.muted;
+        let mut content = div().flex().flex_col().gap(px(10.));
+
+        content = content.child(
+            div()
+                .w_full()
+                .px(px(12.))
+                .py(px(12.))
+                .rounded(px(14.))
+                .bg(rgb(surface()))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .text_color(rgb(foreground()))
+                                .child("Output Device"),
+                        )
+                        .child(
+                            div().text_size(px(12.)).text_color(rgb(muted())).child(
+                                sinks
+                                    .first()
+                                    .map(|s| s.description.clone())
+                                    .unwrap_or_default(),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(6.))
+                        .rounded(px(3.))
+                        .bg(rgb(outline()))
+                        .child(
+                            div()
+                                .h(px(6.))
+                                .rounded(px(3.))
+                                .bg(rgb(if is_muted { error() } else { primary() }))
+                                .w(px(f32::from(volume) * 100. / 150.)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(material_icon(
+                            if is_muted {
+                                "volume_off"
+                            } else if volume == 0 {
+                                "volume_mute"
+                            } else if volume < 50 {
+                                "volume_down"
+                            } else {
+                                "volume_up"
+                            },
+                            20.,
+                            if is_muted { error() } else { primary() },
+                        ))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(if is_muted { error() } else { primary() }))
+                                .child(if is_muted {
+                                    "Muted".to_string()
+                                } else {
+                                    format!("{}%", volume.clamp(0, 150))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(bar_button("−5%", false).on_mouse_down(
+                                    MouseButton::Left,
+                                    |_, _, _| {
+                                        run_detached(
+                                            "wpctl",
+                                            &["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"],
+                                        );
+                                    },
+                                ))
+                                .child(
+                                    bar_button(if is_muted { "Unmute" } else { "Mute" }, is_muted)
+                                        .on_mouse_down(MouseButton::Left, |_, _, _| {
+                                            run_detached(
+                                                "wpctl",
+                                                &["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"],
+                                            );
+                                        }),
+                                )
+                                .child(bar_button("+5%", false).on_mouse_down(
+                                    MouseButton::Left,
+                                    |_, _, _| {
+                                        run_detached(
+                                            "wpctl",
+                                            &[
+                                                "set-volume",
+                                                "-l",
+                                                "1.5",
+                                                "@DEFAULT_AUDIO_SINK@",
+                                                "5%+",
+                                            ],
+                                        );
+                                    },
+                                )),
+                        ),
+                ),
+        );
+
+        if sinks.len() > 1 {
+            let sink_rows = sinks.iter().map(|sink| {
+                let sink_name = sink.name.clone();
+                let is_default =
+                    sink.name == sinks.first().map(|s| s.name.clone()).unwrap_or_default();
+                action_row(
+                    sink.description.clone(),
+                    if is_default {
+                        "Default"
+                    } else {
+                        "Click to switch"
+                    },
+                    move || {
+                        run_detached("wpctl", &["set-default", &sink_name]);
+                    },
+                )
+            });
+            content = content.child(surface_card(
+                "Output Devices",
+                div().flex().flex_col().gap(px(6.)).children(sink_rows),
             ));
+        }
+
         if players.is_empty() {
-            content = content.child(action_row(
-                "No active media player",
-                "Open an MPRIS-compatible player",
-                || {},
+            content = content.child(surface_card(
+                "Media Players",
+                action_row(
+                    "No active media player",
+                    "Open an MPRIS-compatible player (Spotify, Firefox, etc.)",
+                    || {},
+                ),
             ));
         } else {
             for player in players {
-                let player_name = player.name.clone();
-                content = content.child(action_row(
-                    player.title,
-                    format!("{} · Previous track", player.name),
-                    move || control_media_player(&player_name, "previous"),
+                let name_prev = player.name.clone();
+                let name_play = player.name.clone();
+                let name_next = player.name.clone();
+                let title = player.title.clone();
+
+                content = content.child(surface_card(
+                    "Now Playing",
+                    div()
+                        .w_full()
+                        .p(px(12.))
+                        .rounded(px(12.))
+                        .bg(rgb(surface()))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .child(
+                                    div()
+                                        .w(px(48.))
+                                        .h(px(48.))
+                                        .rounded(px(8.))
+                                        .bg(rgb(primary()))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(material_icon("music_note", 24., on_primary())),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(foreground()))
+                                        .child(title),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(8.))
+                                .child(
+                                    bar_button("⏮", false)
+                                        .text_size(px(16.))
+                                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                            control_media_player(&name_prev, "previous")
+                                        }),
+                                )
+                                .child(
+                                    bar_button("⏯", true)
+                                        .text_size(px(20.))
+                                        .px(px(16.))
+                                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                            control_media_player(&name_play, "play-pause")
+                                        }),
+                                )
+                                .child(
+                                    bar_button("⏭", false)
+                                        .text_size(px(16.))
+                                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                            control_media_player(&name_next, "next")
+                                        }),
+                                ),
+                        ),
                 ));
-                let player_name = player.name.clone();
-                content =
-                    content.child(action_row("Play / pause", player.name.clone(), move || {
-                        control_media_player(&player_name, "play-pause")
-                    }));
-                let player_name = player.name.clone();
-                content = content.child(action_row("Next track", player.name, move || {
-                    control_media_player(&player_name, "next")
-                }));
             }
         }
-        surface_card("Sound output", content)
+        content
     }
 
     fn render_session(&self) -> gpui::Div {
@@ -1416,12 +1783,22 @@ impl ShellPanel {
                 .child(action_row("Suspend", "Suspend this computer", || {
                     suspend_system();
                 }))
-                .child(action_row("Restart", "Reboot this computer", || {
-                    run_detached("systemctl", &["reboot"]);
-                }))
-                .child(action_row("Power off", "Shut down this computer", || {
-                    run_detached("systemctl", &["poweroff"]);
-                })),
+                .child(action_row_with_style(
+                    "Restart",
+                    "Reboot this computer",
+                    || {
+                        run_detached("systemctl", &["reboot"]);
+                    },
+                    None,
+                ))
+                .child(action_row_with_style(
+                    "Power off",
+                    "Shut down this computer",
+                    || {
+                        run_detached("systemctl", &["poweroff"]);
+                    },
+                    Some(error()),
+                )),
         )
     }
 }
@@ -1499,7 +1876,12 @@ impl Render for ShellPanel {
             "aktyn-panel-enter",
             Animation::new(Duration::from_millis(config.bar.panel_slide_duration))
                 .with_easing(ease_out_quint()),
-            |element, phase| element.opacity(phase).relative().top(px(8. * (1. - phase))),
+            |element, phase| {
+                element
+                    .opacity(phase)
+                    .relative()
+                    .top(px(12. * (1. - phase)))
+            },
         )
     }
 }

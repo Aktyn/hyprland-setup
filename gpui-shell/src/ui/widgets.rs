@@ -61,9 +61,9 @@ pub(crate) fn app_icon_name(app_id: &str) -> &'static str {
 pub(crate) fn bar_icon_button(icon: &str, active: bool) -> gpui::Div {
     let active_background = rgba((primary() << 8) | 0x40);
     div()
-        .w(px(32.))
-        .h(px(32.))
-        .rounded(px(16.))
+        .w(px(30.))
+        .h(px(30.))
+        .rounded(px(15.))
         .flex()
         .items_center()
         .justify_center()
@@ -71,12 +71,18 @@ pub(crate) fn bar_icon_button(icon: &str, active: bool) -> gpui::Div {
         .bg(if active {
             active_background
         } else {
-            rgba((surface_high() << 8) | 0)
+            rgba(surface_high() << 8)
         })
-        .hover(|style| style.bg(rgba((surface_high() << 8) | 0x80)))
+        .hover(|style| {
+            style.bg(if active {
+                rgba((primary() << 8) | 0x60)
+            } else {
+                rgba((surface_high() << 8) | 0x90)
+            })
+        })
         .child(material_icon(
             icon,
-            20.,
+            19.,
             if active { primary() } else { foreground() },
         ))
 }
@@ -95,7 +101,8 @@ pub(crate) fn surface_card(title: impl Into<SharedString>, content: impl IntoEle
         .border_color(rgb(outline()))
         .child(
             div()
-                .text_size(px(14.))
+                .mb(px(2.))
+                .text_size(px(12.))
                 .text_color(rgb(primary()))
                 .child(title),
         )
@@ -158,6 +165,62 @@ pub(crate) fn action_row_content(
         )
 }
 
+pub(crate) fn action_row_with_style(
+    label: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    action: impl Fn() + 'static,
+    accent_color: Option<u32>,
+) -> gpui::Div {
+    let label = label.into();
+    let detail = detail.into();
+    let accent = accent_color.unwrap_or(primary());
+    div()
+        .w_full()
+        .px(px(12.))
+        .py(px(10.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.))
+        .bg(rgb(surface()))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(if accent != primary() {
+            rgba((accent << 8) | 0x30)
+        } else {
+            rgba(0)
+        })
+        .on_mouse_down(MouseButton::Left, move |_, _, _| action())
+        .child(
+            div()
+                .flex()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(if accent != primary() {
+                                    rgb(accent)
+                                } else {
+                                    rgb(foreground())
+                                })
+                                .child(label.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(muted()))
+                                .child(detail),
+                        ),
+                )
+                .child(div().text_size(px(16.)).text_color(rgb(accent)).child("›")),
+        )
+}
+
 pub(crate) fn calendar_grid(month: NaiveDate, today: NaiveDate) -> gpui::Div {
     let first = month.with_day(1).unwrap_or(month);
     let start = first.weekday().num_days_from_monday() as i64;
@@ -186,34 +249,39 @@ pub(crate) fn calendar_grid(month: NaiveDate, today: NaiveDate) -> gpui::Div {
             div()
                 .w_full()
                 .flex()
-                .justify_between()
+                .gap(px(2.))
                 .children(week.iter().map(|day| {
                     let is_today = month.year() == today.year()
                         && month.month() == today.month()
                         && day.parse::<u32>().ok() == Some(today.day());
                     div()
-                        .w(px(32.))
-                        .h(px(28.))
+                        .w(px(36.))
+                        .h(px(36.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(9.))
+                        .rounded(px(8.))
                         .bg(rgb(if is_today { primary() } else { surface_high() }))
                         .text_color(rgb(if is_today { on_primary() } else { muted() }))
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .child(day.clone())
                 })),
         );
     }
     div()
+        .w_full()
+        .min_w(px(264.))
         .flex()
         .flex_col()
         .gap(px(4.))
-        .child(div().flex().justify_between().children(
+        .child(div().flex().gap(px(2.)).children(
             ["M", "T", "W", "T", "F", "S", "S"].into_iter().map(|day| {
                 div()
-                    .w(px(32.))
-                    .text_size(px(10.))
+                    .w(px(36.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.))
                     .text_color(rgb(muted()))
                     .child(day)
             }),

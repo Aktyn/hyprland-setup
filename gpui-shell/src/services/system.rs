@@ -2,6 +2,53 @@ use std::process::Command;
 
 use crate::services::run_detached;
 
+#[derive(Clone, Debug)]
+pub(crate) struct AudioSink {
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) is_default: bool,
+}
+
+pub(crate) fn read_audio_sinks() -> Vec<AudioSink> {
+    let output = match Command::new("wpctl").args(["status", "-j"]).output() {
+        Ok(output) if output.status.success() => output,
+        _ => return Vec::new(),
+    };
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        return Vec::new();
+    };
+    let mut sinks = Vec::new();
+    if let Some(audio) = json.get("audio")
+        && let Some(sinks_json) = audio.get("sinks").and_then(|v| v.as_array())
+    {
+        for sink in sinks_json {
+            let name = sink
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let description = sink
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let is_default = sink
+                .get("default")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !name.is_empty() {
+                sinks.push(AudioSink {
+                    name,
+                    description,
+                    is_default,
+                });
+            }
+        }
+    }
+    sinks.sort_by_key(|s| !s.is_default);
+    sinks
+}
+
 pub(crate) fn toggle_night_light() {
     match Command::new("hyprctl")
         .args(["hyprsunset", "temperature"])

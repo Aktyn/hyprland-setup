@@ -2,7 +2,7 @@ use std::{fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct ShellConfig {
     pub(crate) general: GeneralConfig,
@@ -12,20 +12,6 @@ pub(crate) struct ShellConfig {
     pub(crate) notifications: NotificationsConfig,
     pub(crate) apps: AppsConfig,
     pub(crate) workspaces: WorkspacesConfig,
-}
-
-impl Default for ShellConfig {
-    fn default() -> Self {
-        Self {
-            general: GeneralConfig::default(),
-            bar: BarConfig::default(),
-            wallpaper: WallpaperConfig::default(),
-            battery: BatteryConfig::default(),
-            notifications: NotificationsConfig::default(),
-            apps: AppsConfig::default(),
-            workspaces: WorkspacesConfig::default(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -195,10 +181,10 @@ impl ConfigStore {
             }
         };
 
-        if value.bar.pinned_apps.is_empty() {
-            if let Some(ql) = &value.bar.quick_launcher {
-                value.bar.pinned_apps = ql.pinned_apps.clone();
-            }
+        if value.bar.pinned_apps.is_empty()
+            && let Some(ql) = &value.bar.quick_launcher
+        {
+            value.bar.pinned_apps = ql.pinned_apps.clone();
         }
 
         crate::ui::theme::sync_theme_with_wallpaper(Some(&value.wallpaper.path));
@@ -384,7 +370,7 @@ mod tests {
             parsed.bar.quick_launcher.as_ref().unwrap().pinned_apps,
             vec!["nvim-kitty", "steam"]
         );
-        assert_eq!(parsed.general.hide_author_link, true);
+        assert!(parsed.general.hide_author_link);
         assert_eq!(parsed.workspaces.count, 8);
         assert_eq!(parsed.wallpaper.path, "/home/test/wall.jpg");
     }

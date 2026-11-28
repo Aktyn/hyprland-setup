@@ -11,10 +11,10 @@ pub(crate) struct SocketGuard(PathBuf);
 
 impl Drop for SocketGuard {
     fn drop(&mut self) {
-        if let Err(error) = fs::remove_file(&self.0) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("Could not remove shell IPC socket: {error}");
-            }
+        if let Err(error) = fs::remove_file(&self.0)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("Could not remove shell IPC socket: {error}");
         }
     }
 }

@@ -243,6 +243,7 @@ struct NotificationServer {
 }
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
+#[allow(clippy::too_many_arguments)]
 impl NotificationServer {
     fn notify(
         &self,
@@ -278,7 +279,9 @@ impl NotificationServer {
         let expires_at =
             (urgency != 2).then(|| Instant::now() + Duration::from_millis(timeout.into()));
         let action_pairs = actions
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| (pair[0].clone(), pair[1].clone()))
             .collect();
         let mut items = self
@@ -455,6 +458,7 @@ fn remove_active_notification(
 }
 
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 mod tests {
     use super::*;
     use tokio::time::sleep;
@@ -582,6 +586,7 @@ mod tests {
     }
 
     #[zbus::proxy(interface = "org.freedesktop.Notifications")]
+    #[allow(clippy::too_many_arguments)]
     trait NotificationTestApi {
         fn notify(
             &self,

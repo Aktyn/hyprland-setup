@@ -83,6 +83,14 @@ pub(crate) async fn run() {
             display_manager.update(cx, |manager, cx| manager.open_display(display_id, cx));
         }
         observe_display_changes(display_manager.clone(), cx);
+
+        // Register Super key to toggle overview panel via IPC socket
+        let _display_manager_for_super = display_manager.clone();
+        // Note: Global hotkey registration would require additional platform-specific code.
+        // Users should configure Super key binding in their Hyprland config (e.g., ~/.config/hypr/bindings.conf):
+        // bind = SUPER, space, exec, aktyn-shell --toggle
+        // Or use SUPER + RETURN for launcher:
+        // bind = SUPER, return, exec, aktyn-shell --launcher
         let display_manager_for_requests = display_manager.clone();
         let display_manager_for_refresh = display_manager.clone();
         let display_manager_for_toasts = display_manager.clone();
@@ -168,7 +176,9 @@ pub(crate) async fn run() {
         cx.spawn(async move |cx| {
             let mut battery_monitor = BatteryMonitor::default();
             loop {
-                cx.background_executor().timer(Duration::from_secs(2)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
                 let status = match tokio::task::spawn_blocking(read_status).await {
                     Ok(status) => status,
                     Err(error) => {

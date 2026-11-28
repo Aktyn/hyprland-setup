@@ -88,10 +88,10 @@ impl ShellBar {
 
     fn close_panel(&mut self, cx: &mut Context<Self>) {
         self.panel_kind = None;
-        if let Some(panel) = self.panel.take() {
-            if let Err(error) = panel.update(cx, |_, window, _| window.remove_window()) {
-                eprintln!("Could not close shell panel: {error}");
-            }
+        if let Some(panel) = self.panel.take()
+            && let Err(error) = panel.update(cx, |_, window, _| window.remove_window())
+        {
+            eprintln!("Could not close shell panel: {error}");
         }
     }
 
@@ -296,9 +296,20 @@ impl Render for ShellBar {
                 });
                 let icon_path = find_app_icon(&app_id_str);
                 let icon_element: gpui::AnyElement = if let Some(path) = icon_path {
-                    img(path).size(px(20.)).into_any_element()
+                    div()
+                        .size(px(20.))
+                        .overflow_hidden()
+                        .rounded(px(4.))
+                        .child(img(path).size(px(20.)).object_fit(gpui::ObjectFit::Contain))
+                        .into_any_element()
                 } else {
-                    material_icon(app_icon_name(&app_id_str), 18., muted()).into_any_element()
+                    div()
+                        .size(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(material_icon(app_icon_name(&app_id_str), 18., muted()))
+                        .into_any_element()
                 };
 
                 let launch_id = app_id_str.clone();
@@ -307,12 +318,13 @@ impl Render for ShellBar {
 
                 div()
                     .id(format!("pinned-app-{}", app_id_str))
-                    .w(px(26.))
-                    .h(px(26.))
+                    .w(px(28.))
+                    .h(px(28.))
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
+                    .gap(px(2.))
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|style| style.bg(rgba((primary() << 8) | 0x33)))
@@ -320,7 +332,7 @@ impl Render for ShellBar {
                     .when(is_running, |el| {
                         el.child(
                             div()
-                                .w(px(14.))
+                                .w(px(16.))
                                 .h(px(2.))
                                 .rounded(px(1.))
                                 .bg(rgba((primary() << 8) | 0xaa)),
@@ -378,20 +390,30 @@ impl Render for ShellBar {
             div()
                 .id(format!("workspace-{workspace}"))
                 .w(px(width))
-                .h(if active { px(32.) } else { px(24.) })
+                .h(if active { px(28.) } else { px(20.) })
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(rgb(if active { primary() } else { outline() }))
-                .bg(rgb(if active { primary() } else { surface_high() }))
-                .text_color(rgb(if active { on_primary() } else { foreground() }))
-                .opacity(if active || occupied { 1. } else { 0.55 })
+                .bg(rgb(if active {
+                    primary()
+                } else {
+                    (surface_high() << 8) | 0x40
+                }))
+                .text_color(rgb(if active {
+                    on_primary()
+                } else {
+                    if occupied { foreground() } else { muted() }
+                }))
+                .opacity(if active || occupied { 1. } else { 0.5 })
                 .gap(px(2.))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(if active { primary() } else { surface_high() })))
                 .children(contents)
                 .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                    dispatch(&["dispatch", "workspace", &workspace.to_string()]);
+                    dispatch(&["dispatch", "workspaceid", &workspace.to_string()]);
                 })
         });
         let media = self
@@ -505,7 +527,7 @@ impl Render for ShellBar {
             .children(swap)
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, _| {
-                run_detached("gnome-system-monitor", &[])
+                dispatch(&["dispatch", "exec", "[float] gnome-system-monitor"]);
             });
         let tools = div()
             .flex()
@@ -567,6 +589,38 @@ impl Render for ShellBar {
             .rounded_tr(px(16.))
             .font_family("Rubik")
             .text_color(rgb(foreground()))
+            .when(self.panel_kind.is_some(), |bar| {
+                bar.child(
+                    div()
+                        .absolute()
+                        .inset(px(0.))
+                        .h(bar_height)
+                        .rounded_tl(px(16.))
+                        .rounded_tr(px(16.))
+                        .bg(rgb(primary()))
+                        .opacity(0.04),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(0.))
+                    .left(px(0.))
+                    .w(px(16.))
+                    .h(px(16.))
+                    .rounded_bl(px(16.))
+                    .bg(surface),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(0.))
+                    .right(px(0.))
+                    .w(px(16.))
+                    .h(px(16.))
+                    .rounded_br(px(16.))
+                    .bg(surface),
+            )
             .child(
                 div()
                     .flex_1()
@@ -616,7 +670,7 @@ impl Render for ShellBar {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(16.))
+                    .gap(px(10.))
                     .child(separator())
                     .child(
                         div()
@@ -626,7 +680,7 @@ impl Render for ShellBar {
                             .cursor_pointer()
                             .child(material_icon(
                                 "menu",
-                                22.,
+                                18.,
                                 if self.panel_kind == Some(PanelKind::Overview) {
                                     primary()
                                 } else {
@@ -641,7 +695,7 @@ impl Render for ShellBar {
                                     .gap(px(1.))
                                     .child(
                                         div()
-                                            .text_size(px(14.))
+                                            .text_size(px(13.))
                                             .text_color(rgb(
                                                 if self.panel_kind == Some(PanelKind::Overview) {
                                                     primary()
@@ -653,9 +707,9 @@ impl Render for ShellBar {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.))
+                                            .text_size(px(9.))
                                             .text_color(rgb(muted()))
-                                            .child(self.now.format("%a, %d/%m").to_string()),
+                                            .child(self.now.format("%a %d/%m").to_string()),
                                     ),
                             )
                             .on_mouse_down(
@@ -753,7 +807,7 @@ impl Render for ShellBar {
 }
 
 fn separator() -> gpui::Div {
-    div().w(px(1.)).h(px(18.)).bg(rgb(outline()))
+    div().w(px(1.)).h(px(16.)).bg(rgb(outline())).opacity(0.6)
 }
 
 fn resource_indicator(icon: &str, percentage: u8) -> gpui::Div {
@@ -799,6 +853,8 @@ fn format_rate(bytes_per_second: u64) -> String {
 mod tests {
     use super::*;
     use crate::config::ShellConfig;
+    use crate::model::PanelKind;
+    use crate::ui::ShellPanel;
 
     #[test]
     fn capture_shell_components_offscreen_when_requested() {
@@ -813,7 +869,7 @@ mod tests {
             Arc::new(()),
             gpui_platform::current_headless_renderer,
         );
-        let status = Status {
+        let _status = Status {
             active_window_app_id: "firefox".into(),
             active_window: "A carefully staged GPUI visual preview".into(),
             night_light_enabled: true,
@@ -837,7 +893,7 @@ mod tests {
             bluetooth_enabled: true,
             bluetooth_connected: true,
         };
-        let now = Local::now();
+        let _now = Local::now();
         let (bar, config, notification_service) = app.update(|cx| {
             let mut shell_config = ShellConfig::default();
             shell_config.bar.pinned_apps = vec!["kitty".into(), "firefox".into(), "steam".into()];
@@ -851,18 +907,14 @@ mod tests {
             });
             let (tray_service, _) = TrayService::new();
             let (notification_service, _) = NotificationService::new();
-            let bar = cx.new(|_| ShellBar {
-                config: config.clone(),
-                display_id: None,
-                tray_service,
-                notification_service: notification_service.clone(),
-                tray_items: Vec::new(),
-                tray_icons: HashMap::new(),
-                tray_menu: None,
-                status,
-                now,
-                panel: None,
-                panel_kind: None,
+            let bar = cx.new(|cx| {
+                ShellBar::new(
+                    config.clone(),
+                    None,
+                    tray_service,
+                    notification_service.clone(),
+                    cx,
+                )
             });
             (bar, config, notification_service)
         });
@@ -877,7 +929,8 @@ mod tests {
                 .expect("render bar to an offscreen image");
             assert!(image.width() >= 1920);
             assert!(image.height() >= 40);
-            save_preview(image, path);
+            let out = std::path::PathBuf::from(path);
+            save_preview(image, out);
         }
         if let Some(path) = panel_path {
             let panel_config = config.clone();
@@ -902,12 +955,116 @@ mod tests {
                 .expect("render overview panel to an offscreen image");
             assert!(image.width() >= 500);
             assert!(image.height() >= 720);
-            save_preview(image, path);
+            let out = std::path::PathBuf::from(path);
+            save_preview(image, out);
         }
     }
 
-    fn save_preview(image: RgbaImage, path: std::ffi::OsString) {
+    #[test]
+    fn capture_all_panel_kinds() {
+        // Run with AKTYN_CAP_DIR set to output directory
+        let cap_dir = match std::env::var("AKTYN_CAP_DIR") {
+            Ok(d) => d,
+            Err(_) => return,
+        };
+        let platform = gpui_platform::current_platform(true);
+        let mut app = gpui::HeadlessAppContext::with_platform(
+            platform.text_system(),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        let _status = Status {
+            active_window_app_id: "firefox".into(),
+            active_window: "About - Mozilla Firefox".into(),
+            night_light_enabled: false,
+            workspace: Some(2),
+            occupied_workspaces: vec![1, 2, 4],
+            workspace_app_classes: HashMap::from([
+                (1, vec!["kitty".into()]),
+                (2, vec!["firefox".into(), "code".into()]),
+                (4, vec!["spotify".into()]),
+            ]),
+            battery: Some(76),
+            battery_charging: true,
+            cpu: Some(18),
+            memory: Some(54),
+            swap: Some(8),
+            download_bps: Some(2 * 1024 * 1024),
+            upload_bps: Some(128 * 1024),
+            volume: Some(42),
+            muted: false,
+            media: Some("Artist — Track title".into()),
+            bluetooth_enabled: true,
+            bluetooth_connected: true,
+        };
+        let _now = Local::now();
+        let (bar, config, notification_service) = app.update(|cx| {
+            let mut shell_config = ShellConfig::default();
+            shell_config.bar.pinned_apps = vec!["kitty".into(), "firefox".into(), "steam".into()];
+            let wallpaper_candidate = "/home/aktyn/Pictures/Wallpapers/b-347.jpg";
+            if std::path::Path::new(wallpaper_candidate).exists() {
+                shell_config.wallpaper.path = wallpaper_candidate.into();
+                crate::ui::theme::sync_theme_with_wallpaper(Some(wallpaper_candidate));
+            }
+            let config = cx.new(|_| ConfigStore {
+                value: shell_config,
+            });
+            let (tray_service, _) = TrayService::new();
+            let (notification_service, _) = NotificationService::new();
+            let bar = cx.new(|cx| {
+                ShellBar::new(
+                    config.clone(),
+                    None,
+                    tray_service,
+                    notification_service.clone(),
+                    cx,
+                )
+            });
+            (bar, config, notification_service)
+        });
+
+        let sizes: &[(PanelKind, f32, f32)] = &[
+            (PanelKind::Overview, 820., 850.),
+            (PanelKind::Clipboard, 500., 720.),
+            (PanelKind::Cheatsheet, 500., 720.),
+            (PanelKind::Notifications, 500., 720.),
+            (PanelKind::Notes, 500., 720.),
+            (PanelKind::Settings, 500., 720.),
+            (PanelKind::Audio, 500., 720.),
+            (PanelKind::Session, 500., 720.),
+        ];
+
+        for &(kind, w, h) in sizes {
+            let path = format!("{}/panel-{}.png", cap_dir, kind.key());
+            let parent = bar.clone();
+            let notif = notification_service.clone();
+            let cfg = config.clone();
+            if let Ok(win) = app.open_window(gpui::size(px(w), px(h)), move |_, cx| {
+                cx.new(|cx| ShellPanel::new(kind, parent, cfg, notif.clone(), cx))
+            }) {
+                app.advance_clock(std::time::Duration::from_millis(200));
+                if let Ok(img) = app.capture_screenshot(win.into()) {
+                    save_preview_multi(img, &path);
+                }
+            }
+        }
+    }
+
+    fn save_preview_multi(image: RgbaImage, path: &str) {
         let path = std::path::PathBuf::from(path);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = image.save(&path);
+        eprintln!(
+            "Captured {}x{} -> {}",
+            image.width(),
+            image.height(),
+            path.display()
+        );
+    }
+
+    fn save_preview(image: RgbaImage, path: std::path::PathBuf) {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).expect("create preview directory");
         }

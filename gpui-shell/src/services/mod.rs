@@ -21,5 +21,5 @@ pub(crate) use media::{control_media_player, read_media_players};
 pub(crate) use notes::{notes_path, open_notes};
 pub(crate) use notifications::{Notification, NotificationService};
 pub(crate) use status::read_status;
-pub(crate) use system::{suspend_system, toggle_bluetooth, toggle_night_light};
+pub(crate) use system::{read_audio_sinks, suspend_system, toggle_bluetooth, toggle_night_light};
 pub(crate) use tray::{TrayIcon, TrayItem, TrayMenuEntry, TrayService};

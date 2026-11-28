@@ -44,11 +44,11 @@ pub(crate) fn copy_clipboard_entry(id: &str) {
             return;
         }
     };
-    if let Some(mut stdin) = copy.stdin.take() {
-        if let Err(error) = stdin.write_all(&decoded) {
-            eprintln!("Could not copy clipboard item: {error}");
-            return;
-        }
+    if let Some(mut stdin) = copy.stdin.take()
+        && let Err(error) = stdin.write_all(&decoded)
+    {
+        eprintln!("Could not copy clipboard item: {error}");
+        return;
     }
     if let Err(error) = copy.wait() {
         eprintln!("wl-copy failed: {error}");

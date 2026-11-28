@@ -1,4 +1,5 @@
 use gpui::rgba;
+use image::GenericImageView;
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -295,10 +296,10 @@ pub(crate) fn cache_colors_paths() -> Vec<PathBuf> {
 }
 
 pub(crate) fn find_generator_script() -> Option<PathBuf> {
-    if let Some(script) = std::env::var_os("AKTYN_PALETTE_SCRIPT").map(PathBuf::from) {
-        if script.is_file() {
-            return Some(script);
-        }
+    if let Some(script) = std::env::var_os("AKTYN_PALETTE_SCRIPT").map(PathBuf::from)
+        && script.is_file()
+    {
+        return Some(script);
     }
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         let installed =
@@ -311,6 +312,8 @@ pub(crate) fn find_generator_script() -> Option<PathBuf> {
         "quickshell/scripts/generate-material-you-colors.py",
         "../quickshell/scripts/generate-material-you-colors.py",
         "../../quickshell/scripts/generate-material-you-colors.py",
+        "/usr/share/aktyn-shell/scripts/generate-material-you-colors.py",
+        "/usr/local/share/aktyn-shell/scripts/generate-material-you-colors.py",
     ];
     for candidate in candidates {
         let path = PathBuf::from(candidate);
@@ -323,13 +326,13 @@ pub(crate) fn find_generator_script() -> Option<PathBuf> {
 
 pub(crate) fn load_cached_theme() -> Option<(Theme, Option<String>)> {
     for path in cache_colors_paths() {
-        if let Ok(content) = fs::read_to_string(&path) {
-            if let Some(theme) = parse_colors_json(&content) {
-                let wallpaper = serde_json::from_str::<ColorsJson>(&content)
-                    .ok()
-                    .and_then(|c| c.wallpaper);
-                return Some((theme, wallpaper));
-            }
+        if let Ok(content) = fs::read_to_string(&path)
+            && let Some(theme) = parse_colors_json(&content)
+        {
+            let wallpaper = serde_json::from_str::<ColorsJson>(&content)
+                .ok()
+                .and_then(|c| c.wallpaper);
+            return Some((theme, wallpaper));
         }
     }
     None
@@ -372,6 +375,132 @@ pub(crate) fn generate_and_load_theme(wallpaper_path: &str) -> Result<Theme, Str
     parse_colors_json(&content).ok_or_else(|| "Failed to parse generated colors JSON".to_string())
 }
 
+fn extract_dominant_color(image_path: &str) -> Option<(u8, u8, u8)> {
+    let img = image::open(image_path).ok()?;
+    let (width, height) = img.dimensions();
+    let mut r_sum = 0u64;
+    let mut g_sum = 0u64;
+    let mut b_sum = 0u64;
+    let mut count = 0u64;
+    let step = (width.max(height) / 50).max(1);
+    for y in (0..height).step_by(step as usize) {
+        for x in (0..width).step_by(step as usize) {
+            let pixel = img.get_pixel(x, y);
+            r_sum += pixel[0] as u64;
+            g_sum += pixel[1] as u64;
+            b_sum += pixel[2] as u64;
+            count += 1;
+        }
+    }
+    if count.checked_div(1).is_some() {
+        Some((
+            (r_sum / count) as u8,
+            (g_sum / count) as u8,
+            (b_sum / count) as u8,
+        ))
+    } else {
+        None
+    }
+}
+
+fn generate_fallback_theme(r: u8, g: u8, b: u8) -> Theme {
+    let hsl = rgb_to_hsl(r, g, b);
+    let primary_hue = hsl.0;
+    let primary = hsl_to_rgb(primary_hue, 0.6, 0.5);
+    let on_primary =
+        if (primary.0 as f32) * 0.299 + (primary.1 as f32) * 0.587 + (primary.2 as f32) * 0.114
+            > 128.0
+        {
+            0x1a1a2e
+        } else {
+            0xe4e1e9
+        };
+    let surface = 0x1f1f25;
+    let background = 0x131318;
+    Theme {
+        background,
+        surface,
+        surface_dim: background,
+        surface_bright: 0x39383f,
+        surface_high: 0x2a292f,
+        surface_highest: 0x35343a,
+        surface_variant: 0x46464f,
+        outline: 0x918f9a,
+        outline_variant: 0x46464f,
+        foreground: 0xe4e1e9,
+        muted: 0xc7c5d0,
+        primary: rgb_to_u32(primary),
+        on_primary,
+        primary_container: rgb_to_u32(hsl_to_rgb(primary_hue, 0.4, 0.3)),
+        on_primary_container: 0xe0e0ff,
+        inverse_primary: rgb_to_u32(hsl_to_rgb(primary_hue, 0.3, 0.4)),
+        secondary: rgb_to_u32(hsl_to_rgb((primary_hue + 30.0) % 360.0, 0.3, 0.5)),
+        on_secondary: 0x2e2f42,
+        secondary_container: rgb_to_u32(hsl_to_rgb((primary_hue + 30.0) % 360.0, 0.2, 0.3)),
+        on_secondary_container: 0xe1e0f9,
+        tertiary: rgb_to_u32(hsl_to_rgb((primary_hue + 60.0) % 360.0, 0.5, 0.6)),
+        error: 0xffb4ab,
+        error_container: 0x93000a,
+    }
+}
+
+fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let r = r as f32 / 255.0;
+    let g = g as f32 / 255.0;
+    let b = b as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    let mut h = 0.0;
+    if delta != 0.0 {
+        if max == r {
+            h = 60.0 * (((g - b) / delta) % 6.0);
+        } else if max == g {
+            h = 60.0 * (((b - r) / delta) + 2.0);
+        } else {
+            h = 60.0 * (((r - g) / delta) + 4.0);
+        }
+    }
+    if h < 0.0 {
+        h += 360.0;
+    }
+    let l = (max + min) / 2.0;
+    let s = if delta == 0.0 {
+        0.0
+    } else {
+        delta / (1.0 - (2.0 * l - 1.0).abs())
+    };
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    (
+        ((r + m) * 255.0).round() as u8,
+        ((g + m) * 255.0).round() as u8,
+        ((b + m) * 255.0).round() as u8,
+    )
+}
+
+fn rgb_to_u32((r, g, b): (u8, u8, u8)) -> u32 {
+    ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+}
+
 pub(crate) fn sync_theme_with_wallpaper(wallpaper_path: Option<&str>) {
     let wallpaper = wallpaper_path.map(str::trim).filter(|w| !w.is_empty());
 
@@ -387,15 +516,22 @@ pub(crate) fn sync_theme_with_wallpaper(wallpaper_path: Option<&str>) {
         }
     }
 
-    if let Some(wp) = wallpaper {
-        if Path::new(wp).exists() {
-            match generate_and_load_theme(wp) {
-                Ok(generated) => {
-                    set_theme(generated);
+    if let Some(wp) = wallpaper
+        && Path::new(wp).exists()
+    {
+        match generate_and_load_theme(wp) {
+            Ok(generated) => {
+                set_theme(generated);
+                return;
+            }
+            Err(err) => {
+                eprintln!(
+                    "Warning: Could not generate Material You colors for {wp}: {err}, using fallback"
+                );
+                if let Some((r, g, b)) = extract_dominant_color(wp) {
+                    let fallback = generate_fallback_theme(r, g, b);
+                    set_theme(fallback);
                     return;
-                }
-                Err(err) => {
-                    eprintln!("Warning: Could not generate Material You colors for {wp}: {err}");
                 }
             }
         }
@@ -403,6 +539,8 @@ pub(crate) fn sync_theme_with_wallpaper(wallpaper_path: Option<&str>) {
 
     if let Some((cached_theme, _)) = load_cached_theme() {
         set_theme(cached_theme);
+    } else {
+        set_theme(DEFAULT_THEME);
     }
 }
 

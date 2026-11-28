@@ -15,8 +15,8 @@ pub(crate) use panel::ShellPanel;
 pub(crate) use tray_menu::ShellTrayMenu;
 pub(crate) use wallpaper::{ShellWallpaper, wallpaper_window_options};
 pub(crate) use widgets::{
-    action_row, action_row_content, app_icon_name, bar_button, bar_icon_button, calendar_grid,
-    material_icon, surface_card,
+    action_row, action_row_content, action_row_with_style, app_icon_name, bar_button,
+    bar_icon_button, calendar_grid, material_icon, surface_card,
 };
 pub(crate) use windows::{
     bar_window_options, notification_toast_window_options, panel_window_options,
