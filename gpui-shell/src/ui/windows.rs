@@ -3,6 +3,7 @@
 use gpui::{
     App, Bounds, DisplayId, Entity, Size, WindowBackgroundAppearance, WindowBounds, WindowKind,
     WindowOptions,
+    accesskit::Uuid,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point, px, size,
 };
@@ -16,11 +17,16 @@ pub(crate) fn bar_window_options(
     display_id: Option<DisplayId>,
 ) -> WindowOptions {
     let displays = cx.displays();
-    let display = displays
+    let current_display = displays
         .iter()
         .find(|display| Some(display.id()) == display_id);
-    let width = display.map_or(px(1920.), |display| display.bounds().size.width);
+    let width = current_display.map_or(px(1920.), |display| display.bounds().size.width);
     let height = px(config.read(cx).value.bar.height as f32);
+    let uuid = current_display.map_or(String::new(), |d| {
+        d.uuid().unwrap_or(Uuid::default()).to_string()
+    });
+    let show = config.read(cx).value.bar.display_list.contains(&uuid);
+    tracing::info!("Display uuix: {uuid}; show: {show}");
     WindowOptions {
         display_id,
         titlebar: None,
@@ -39,7 +45,7 @@ pub(crate) fn bar_window_options(
             keyboard_interactivity: KeyboardInteractivity::None,
             ..Default::default()
         }),
-        // show: //TODO:
+        show,
         ..Default::default()
     }
 }

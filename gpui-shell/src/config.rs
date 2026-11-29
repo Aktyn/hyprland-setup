@@ -53,8 +53,8 @@ pub(crate) struct QuickLauncherConfig {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct BarConfig {
-    #[serde(alias = "screen_list")]
-    pub(crate) screen_list: Vec<String>,
+    #[serde(alias = "display_list")]
+    pub(crate) display_list: Vec<String>,
     pub(crate) height: u32,
     #[serde(alias = "shadow_opacity")]
     pub(crate) shadow_opacity: f32,
@@ -71,7 +71,7 @@ pub(crate) struct BarConfig {
 impl Default for BarConfig {
     fn default() -> Self {
         Self {
-            screen_list: Vec::new(),
+            display_list: Vec::new(),
             height: 36,
             shadow_opacity: 1.0,
             desaturate_tray_icons: 0.5,

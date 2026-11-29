@@ -1,6 +1,5 @@
 use std::{ops::ControlFlow, time::Duration};
-
-use gpui::{App, DisplayId, Entity, WindowHandle, accesskit::Uuid, prelude::*};
+use gpui::{App, AppContext as _, Entity, WindowHandle, };
 use gpui_platform::application;
 
 use crate::{
@@ -108,7 +107,6 @@ fn open_displays(display_manager: &Entity<ShellDisplayManager>, cx: &mut App) {
         displays
             .iter()
             .map(|display| Some(display.id()))
-            // .map(|display| (Some(display.id(), display.uuid().ok())))
             .collect()
     };
     for display_id in display_ids.iter().copied() {

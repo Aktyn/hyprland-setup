@@ -67,24 +67,29 @@ impl ShellDisplayManager {
             )
         });
         let options = bar_window_options(cx, &self.config, display_id);
-        match cx.open_window(options, {
-            let bar = bar.clone();
-            move |_, _| bar.clone()
-        }) {
-            Ok(bar_window) => self.displays.push(DisplayWindows {
-                display_id,
-                bar,
-                bar_window,
-                wallpaper_window,
-            }),
-            Err(error) => {
-                error!("Could not open the shell bar on display {display_id:?}: {error}");
-                if let Err(error) =
-                    wallpaper_window.update(cx, |_, window, _| window.remove_window())
-                {
-                    error!("Could not close the orphaned wallpaper window: {error}");
+
+        if options.show {
+            match cx.open_window(options, {
+                let bar = bar.clone();
+                move |_, _| bar.clone()
+            }) {
+                Ok(bar_window) => self.displays.push(DisplayWindows {
+                    display_id,
+                    bar,
+                    bar_window,
+                    wallpaper_window,
+                }),
+                Err(error) => {
+                    error!("Could not open the shell bar on display {display_id:?}: {error}");
+                    if let Err(error) =
+                        wallpaper_window.update(cx, |_, window, _| window.remove_window())
+                    {
+                        error!("Could not close the orphaned wallpaper window: {error}");
+                    }
                 }
             }
+        } else {
+            self.displays.retain(|display| display.display_id != display_id);
         }
     }
 
