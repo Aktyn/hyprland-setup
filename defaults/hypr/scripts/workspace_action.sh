@@ -13,13 +13,13 @@ TARGET=$(( $GROUP * 10 + $2 ))
 
 case "$1" in
     "workspace")
-        hyprctl dispatch "hl.dsp.focus({ workspace = '$TARGET' })"
+        hyprctl dispatch workspaceid "$TARGET"
         ;;
     "movetoworkspacesilent")
-        hyprctl dispatch "hl.dsp.window.move({ workspace = '$TARGET', follow = false })"
+        hyprctl dispatch movetoworkspacesilent "$TARGET"
         ;;
     *)
         # Fallback for other dispatchers
-        hyprctl dispatch "hl.dsp.$1({ workspace = '$TARGET' })"
+        hyprctl dispatch "$1" "$TARGET"
         ;;
 esac

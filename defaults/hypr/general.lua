@@ -32,6 +32,9 @@ hl.config({
 		default_split_ratio = 1.23607, -- Used golden ratio for splitting (2 / 1.61803398875 = 1.23607)
 		split_bias = 1,
 	},
+	scrolling = {
+		column_width = 0.618,
+	},
 
 	decoration = {
 		rounding = 16,
@@ -61,7 +64,7 @@ hl.config({
 			enabled = true,
 			-- ignore_window = true
 			range = 24,
-			offset = "0 2",
+			offset = { x = 0, y = 2 },
 			render_power = 3,
 			color = "rgba(00000040)",
 		},
