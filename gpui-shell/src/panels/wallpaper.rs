@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use crate::{
     panels::PanelBase,
     state::{AppState, ConfigStore},
@@ -7,10 +5,12 @@ use crate::{
 };
 use anyhow::{Context as _, Result, bail};
 use gpui::{
-    AppContext, Context, DisplayId, Entity, IntoElement, ObjectFit, ParentElement, Render, Size,
-    Styled, StyledImage, Window, WindowBackgroundAppearance, WindowHandle, WindowOptions,
-    accesskit::Uuid, img, layer_shell, px, rgb,
+    Animation, AnimationExt, AppContext, Context, DisplayId, ElementId, Entity, EntityId,
+    IntoElement, ObjectFit, ParentElement, Render, Size, Styled, StyledImage, Window,
+    WindowBackgroundAppearance, WindowHandle, WindowOptions, accesskit::Uuid, ease_in_out, img,
+    layer_shell, px, rgb,
 };
+use std::{ops::Add, path::PathBuf, time::Duration};
 
 pub(crate) struct WallpaperPanel {
     handle: WindowHandle<WallpaperWindow>,
@@ -106,6 +106,7 @@ fn get_window_options(
 }
 
 struct WallpaperWindow {
+    entity_id: EntityId,
     config: Entity<ConfigStore>,
 }
 
@@ -113,6 +114,7 @@ impl WallpaperWindow {
     fn new(cx: &mut Context<Self>, state: &AppState) -> Self {
         cx.observe(&state.config, |_, _, cx| cx.notify()).detach();
         Self {
+            entity_id: cx.entity_id(),
             config: state.config.clone(),
         }
     }
@@ -120,13 +122,13 @@ impl WallpaperWindow {
 
 impl Render for WallpaperWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // tracing::info!("WallpaperWindow::render");
         let path = self.config.read(cx).value.wallpaper.path.clone();
 
         let mut wallpaper = gpui::div()
             .size_full()
             .flex()
             .items_center()
+            .opacity(0.)
             .justify_center();
         if path.is_empty() {
             wallpaper = wallpaper.bg(rgb(background()));
@@ -137,6 +139,18 @@ impl Render for WallpaperWindow {
                     .object_fit(ObjectFit::Cover),
             );
         }
-        wallpaper
+
+        let duration: u32 = 2;
+        let delay: u32 = 1;
+
+        wallpaper.with_animation(
+            ElementId::View(self.entity_id),
+            #[allow(clippy::cast_precision_loss)]
+            #[allow(clippy::cast_lossless)]
+            Animation::new(Duration::from_secs(duration.add(delay) as u64)).with_easing(move |t| {
+                ease_in_out((t + ((t - 1.) * (delay as f32)) / (duration as f32)).clamp(0., 1.))
+            }),
+            Styled::opacity,
+        )
     }
 }
