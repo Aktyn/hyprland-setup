@@ -175,3 +175,5 @@ pub(crate) fn observe_display_changes(manager: Entity<ShellDisplayManager>, cx: 
     })
     .detach();
 }
+
+

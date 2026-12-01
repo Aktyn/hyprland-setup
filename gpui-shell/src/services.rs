@@ -1,5 +1,5 @@
 mod apps;
-mod battery;
+// mod battery;
 mod clipboard;
 mod commands;
 mod hyprland;
@@ -13,7 +13,7 @@ mod tray;
 pub(crate) use apps::{
     find_app_icon, fuzzy_score, launch_app, load_apps, read_recent_apps, record_recent_app,
 };
-pub(crate) use battery::{BatteryAction, BatteryMonitor};
+// pub(crate) use battery::{BatteryAction, BatteryMonitor};
 pub(crate) use clipboard::{copy_clipboard_entry, read_clipboard_history};
 pub(crate) use commands::run_detached;
 pub(crate) use hyprland::{dispatch, read_shortcuts};

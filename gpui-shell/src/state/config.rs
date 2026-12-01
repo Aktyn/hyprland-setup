@@ -1,14 +1,11 @@
-#![allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap,
-    clippy::cast_precision_loss,
-    clippy::cast_lossless
-)]
-
-use std::{fs, path::PathBuf};
-
+use anyhow::Result;
+use gpui::Context;
+use notify::Watcher;
 use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -166,17 +163,22 @@ pub(crate) enum SettingField {
     BatterySuspend,
 }
 
-#[derive(Clone)]
+// #[derive(Clone)]
 pub(crate) struct ConfigStore {
     pub(crate) value: ShellConfig,
 }
 
 impl ConfigStore {
-    pub(crate) fn load() -> Self {
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
         let path = config_path();
         let mut value = match fs::read(&path) {
             Ok(data) => match serde_json::from_slice::<ShellConfig>(&data) {
-                Ok(val) => val,
+                Ok(val) => {
+                    if let Err(error) = watch_file(&path, cx) {
+                        tracing::error!("Could not watch config file {}: {error}", path.display());
+                    }
+                    val
+                }
                 Err(error) => {
                     tracing::warn!("Could not parse shell config {}: {error}", path.display());
                     ShellConfig::default()
@@ -300,6 +302,20 @@ impl ConfigStore {
         }
         self.save();
     }
+}
+
+fn watch_file(path: &Path, cx: &mut Context<ConfigStore>) -> Result<()> {
+    let mut watcher = notify::recommended_watcher(|res| match res {
+        Ok(_) => {
+            tracing::info!("Config file changed");
+            //TODO: make it work
+            // cx.notify();
+        }
+        Err(e) => tracing::error!("Watch error: {:?}", e),
+    })?;
+
+    watcher.watch(path, notify::RecursiveMode::NonRecursive)?;
+    Ok(())
 }
 
 pub(crate) fn config_path() -> PathBuf {

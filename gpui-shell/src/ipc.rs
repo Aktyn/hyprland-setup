@@ -1,12 +1,12 @@
+use anyhow::Result;
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
 };
 
 use crate::model::PanelKind;
-
 pub(crate) struct SocketGuard(PathBuf);
 
 impl Drop for SocketGuard {
@@ -21,19 +21,22 @@ impl Drop for SocketGuard {
 
 pub(crate) type Instance = (tokio::sync::mpsc::UnboundedReceiver<PanelKind>, SocketGuard);
 
-pub(crate) fn acquire_instance(request: Option<PanelKind>) -> Result<Option<Instance>, String> {
+pub(crate) fn acquire_instance() -> Result<Option<Instance>, String> {
     let socket_path = std::env::var_os("XDG_RUNTIME_DIR")
         .map_or_else(std::env::temp_dir, PathBuf::from)
         .join("aktyn-shell.sock");
 
-    if let Ok(mut stream) = UnixStream::connect(&socket_path) {
-        if let Some(request) = request {
-            stream
-                .write_all(request.key().as_bytes())
-                .map_err(|error| format!("could not contact the running shell: {error}"))?;
-        }
+    if UnixStream::connect(&socket_path).is_ok() {
         return Ok(None);
     }
+    // if let Ok(_) = UnixStream::connect(&socket_path) {
+    //     // if let Some(request) = request {
+    //     //     stream
+    //     //         .write_all(request.key().as_bytes())
+    //     //         .map_err(|error| format!("could not contact the running shell: {error}"))?;
+    //     // }
+    //     return Ok(None);
+    // }
 
     if socket_path.exists() {
         fs::remove_file(&socket_path)

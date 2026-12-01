@@ -692,7 +692,11 @@ fn pinned_app_icon(app_id: &str) -> gpui::AnyElement {
             .size(px(20.))
             .overflow_hidden()
             .rounded(px(4.))
-            .child(img(path).size(px(20.)).object_fit(gpui::ObjectFit::ScaleDown))
+            .child(
+                img(path)
+                    .size(px(20.))
+                    .object_fit(gpui::ObjectFit::ScaleDown),
+            )
             .into_any_element()
     } else {
         div()
