@@ -2,8 +2,8 @@ mod config;
 mod hyprland;
 
 pub(crate) use config::ConfigStore;
-pub(crate) use hyprland::Hyprland;
 use gpui::{AppContext, Entity};
+pub(crate) use hyprland::Hyprland;
 
 pub(crate) struct AppState {
     pub config: Entity<ConfigStore>,

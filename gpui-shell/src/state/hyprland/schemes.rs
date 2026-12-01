@@ -21,4 +21,3 @@ pub(crate) struct HyprlandMonitor {
     pub transform: u8,
     // pub vrr: bool,
 }
-

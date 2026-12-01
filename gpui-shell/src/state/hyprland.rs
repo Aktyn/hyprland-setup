@@ -64,7 +64,8 @@ fn get_option(option_name: &str, property_key: &str) -> String {
 }
 
 fn css_to_vec4(css: &str) -> Option<[u16; 4]> {
-    let vec = css.trim_matches('"')
+    let vec = css
+        .trim_matches('"')
         .split(' ')
         .filter_map(|s| s.parse::<u16>().ok())
         .collect::<Vec<u16>>();

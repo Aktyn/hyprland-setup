@@ -1,17 +1,21 @@
 use crate::{
+    components::{
+        self,
+        common::corner::{Corner, CornerSide},
+    },
     panels::PanelBase,
     state::{AppState, ConfigStore, Hyprland},
-    ui::theme::background,
+    ui::theme::{background, foreground},
 };
 use anyhow::{Context as _, Result, bail};
 use gpui::{
-    AppContext, Bounds, DisplayId, Entity, IntoElement, ParentElement, PathBuilder, Render, Size,
+    AppContext, Bounds, BoxShadow, DisplayId, Entity, IntoElement, ParentElement, Render, Size,
     StyleRefinement, Styled, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
     WindowKind, WindowOptions,
     accesskit::Uuid,
-    canvas, div,
+    div, hsla,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
-    point, px, rgb,
+    px, rgb,
 };
 
 pub(crate) struct BarPanel {
@@ -68,7 +72,8 @@ pub(crate) fn get_window_options(
     let height = px(state.config.read(app_cx).value.bar.height as f32);
     let corner_size = px(f32::from(state.hyprland.read(app_cx).rounding)) * 2;
 
-    let offset_bottom = state.hyprland.read(app_cx).gaps_out[0] - state.hyprland.read(app_cx).gaps_in[0];
+    let offset_bottom =
+        state.hyprland.read(app_cx).gaps_out[0] - state.hyprland.read(app_cx).gaps_in[0];
 
     Ok(WindowOptions {
         display_id: Some(display_id),
@@ -90,10 +95,8 @@ pub(crate) fn get_window_options(
             // },
             anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
             // margin: Some((px(0.), px(5.), px(0.), px(5.))),
-            keyboard_interactivity: KeyboardInteractivity::OnDemand,
-            exclusive_zone: Some(
-                height + px(f32::from(offset_bottom)),
-            ),
+            keyboard_interactivity: KeyboardInteractivity::None,
+            exclusive_zone: Some(height + px(f32::from(offset_bottom))),
             ..Default::default()
         }),
         ..Default::default()
@@ -105,6 +108,7 @@ struct BarWindow {
     hyprland: Entity<Hyprland>,
     left_corner: Entity<Corner>,
     right_corner: Entity<Corner>,
+    clock: Entity<components::Clock>,
 }
 
 impl BarWindow {
@@ -120,26 +124,68 @@ impl BarWindow {
                 side: CornerSide::Right,
                 config: state.config.clone(),
             }),
+            clock: cx.new(components::Clock::new),
         }
     }
 }
 
 impl Render for BarWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         tracing::info!("BarWindow::render");
 
+        let config = &self.config.read(cx).value;
+        let hyprland = &self.hyprland.read(cx);
+        let gaps_out_x =
+            px(f32::from(hyprland.gaps_out[1]).midpoint(f32::from(hyprland.gaps_out[3]))) + px(8.);
+
         #[allow(clippy::cast_precision_loss)]
-        let height = px(self.config.read(cx).value.bar.height as f32);
-        let corner_px = px(f32::from(self.hyprland.read(cx).rounding)) * 2;
+        let height = px(config.bar.height as f32);
+        let corner_px = px(f32::from(hyprland.rounding)) * 2;
+
+        let gap_px = px(8.);
+        let cluster_width =
+            (window.bounds().size.width - components::CLOCK_WIDTH - gap_px * 2) / 2.;
 
         div().w_full().h_full().flex_col().children([
+            // Bar strip
             div()
                 .w_full()
                 .h(height)
                 .rounded_t(corner_px)
                 .bg(rgb(background()))
-                .opacity(self.config.read(cx).value.general.panels_transparency)
-                .px(px(4.)),
+                .opacity(config.general.panels_transparency)
+                .shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), hsla(0., 0., 0., config.bar.shadow_opacity))
+                        .blur_radius(px(8.)),
+                ])
+                .text_color(rgb(foreground()))
+                .flex()
+                .justify_between()
+                .items_center()
+                .gap(gap_px)
+                .children([
+                    div()
+                        .w(cluster_width)
+                        .px(gaps_out_x)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .children(["1", "2"]),
+                    div().h_full().child(
+                        self.clock.clone().cached(
+                            StyleRefinement::default()
+                                .h_full()
+                                .w(components::CLOCK_WIDTH),
+                        ),
+                    ),
+                    div()
+                        .w(cluster_width)
+                        .px(gaps_out_x)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .children(["3", "4"]),
+                ]),
             // Convex corners
             div()
                 .w_full()
@@ -155,57 +201,5 @@ impl Render for BarWindow {
                         .cached(StyleRefinement::default().size(corner_px)),
                 ]),
         ])
-    }
-}
-
-#[derive(Clone)]
-enum CornerSide {
-    Left,
-    Right,
-}
-
-struct Corner {
-    side: CornerSide,
-    config: Entity<ConfigStore>,
-}
-
-impl Render for Corner {
-    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let side = self.side.clone();
-
-        canvas(
-            |_bounds, _window, _cx| {},
-            move |bounds, _state, window, _cx| {
-                let mut path = PathBuilder::fill();
-
-                match &side {
-                    CornerSide::Left => {
-                        path.move_to(point(bounds.left(), bounds.bottom()));
-                        path.line_to(point(bounds.left(), bounds.top()));
-                        path.line_to(point(bounds.right(), bounds.top()));
-                        path.curve_to(
-                            point(bounds.left(), bounds.bottom()),
-                            point(bounds.left(), bounds.top()),
-                        );
-                    }
-                    CornerSide::Right => {
-                        path.move_to(point(bounds.left(), bounds.top()));
-                        path.line_to(point(bounds.right(), bounds.top()));
-                        path.line_to(point(bounds.right(), bounds.bottom()));
-                        path.curve_to(
-                            point(bounds.left(), bounds.top()),
-                            point(bounds.right(), bounds.top()),
-                        );
-                    }
-                }
-                path.close();
-
-                if let Ok(p) = path.build() {
-                    window.paint_path(p, rgb(background()));
-                }
-            },
-        )
-        .opacity(self.config.read(cx).value.general.panels_transparency)
-        .size_full()
     }
 }
